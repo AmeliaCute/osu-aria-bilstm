@@ -1,0 +1,14 @@
+*
+
+!.gitignore
+!CMakeLists.txt
+!CMakePresets.json
+!.clangd
+!.clang-format
+!*.cmake
+
+!src/
+!src/**/* 
+
+!include/
+!include/**/*

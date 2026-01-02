@@ -1,0 +1,42 @@
+BasedOnStyle: LLVM
+Language: Cpp
+Standard: Latest
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 0
+BreakBeforeBraces: Allman
+SpaceBeforeParens: Never
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortLoopsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Empty
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortLambdasOnASingleLine: Inline
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortEnumsOnASingleLine: false
+AccessModifierOffset: 0
+IndentAccessModifiers: false
+IndentCaseLabels: true
+NamespaceIndentation: All
+PointerAlignment: Left
+ReferenceAlignment: Left
+FixNamespaceComments: false
+KeepEmptyLinesAtTheStartOfBlocks: false
+MaxEmptyLinesToKeep: 1
+SeparateDefinitionBlocks: Always
+SortIncludes: CaseSensitive
+IncludeBlocks: Regroup
+IncludeCategories:
+  - Regex: '^<(core|gpu|kernels|audio|osu|pack|data|model|train)/'
+    Priority: 1
+  - Regex: '^<(cuda|cublas|cufft|curand|cudnn|nvml|mma|cooperative_groups)'
+    Priority: 2
+  - Regex: '^<'
+    Priority: 3
+AlignAfterOpenBracket: Align
+BinPackArguments: true
+BinPackParameters: true
+BreakConstructorInitializers: BeforeColon
+PackConstructorInitializers: NextLine
+Cpp11BracedListStyle: true
+InsertNewlineAtEOF: true

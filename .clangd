@@ -1,0 +1,52 @@
+CompileFlags:
+  CompilationDatabase: build/release
+  Add:
+    - --cuda-path=/opt/cuda
+    - --cuda-gpu-arch=sm_89
+    - -Wno-unknown-cuda-version
+  Remove:
+    - -forward-unknown-to-host-compiler
+    - --generate-code*
+    - -rdc=*
+    - -Xcompiler*
+    - --options-file
+    - -flto*
+
+Diagnostics:
+  UnusedIncludes: Strict
+  ClangTidy:
+    Add:
+      - readability-identifier-naming
+      - bugprone-*
+      - performance-*
+    Remove:
+      - bugprone-easily-swappable-parameters
+      - bugprone-narrowing-conversions
+    CheckOptions:
+      readability-identifier-naming.NamespaceCase: lower_case
+      readability-identifier-naming.ClassCase: CamelCase
+      readability-identifier-naming.StructCase: CamelCase
+      readability-identifier-naming.EnumCase: CamelCase
+      readability-identifier-naming.EnumConstantCase: CamelCase
+      readability-identifier-naming.FunctionCase: CamelCase
+      readability-identifier-naming.PublicMethodCase: CamelCase
+      readability-identifier-naming.PrivateMethodCase: camelBack
+      readability-identifier-naming.ProtectedMethodCase: camelBack
+      readability-identifier-naming.PublicMemberCase: CamelCase
+      readability-identifier-naming.PrivateMemberCase: camelBack
+      readability-identifier-naming.ProtectedMemberCase: camelBack
+      readability-identifier-naming.ConstexprVariableCase: UPPER_CASE
+      readability-identifier-naming.GlobalConstantCase: UPPER_CASE
+      readability-identifier-naming.ClassConstantCase: UPPER_CASE
+      readability-identifier-naming.StaticConstantCase: UPPER_CASE
+      readability-identifier-naming.ParameterCase: camelBack
+      readability-identifier-naming.LocalVariableCase: camelBack
+      readability-identifier-naming.TemplateParameterCase: CamelCase
+
+---
+If:
+  PathMatch: .*\.cu
+CompileFlags:
+  Add:
+    - -xcuda
+    - -std=c++17
