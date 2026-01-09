@@ -1,0 +1,126 @@
+#pragma once
+
+#include <cstdint>
+
+namespace osubilstm::pack
+{
+    inline constexpr uint16_t NO_GEOMETRY = 0xFFFF;
+    inline constexpr uint8_t TYPE_CIRCLE_BIT = 1;
+    inline constexpr uint8_t TYPE_SLIDER_BIT = 2;
+    inline constexpr uint8_t TYPE_SPINNER_BIT = 4;
+    inline constexpr uint8_t FLAG_NEW_COMBO = 1;
+    inline constexpr uint8_t FLAG_HAS_HITSOUND = 16;
+    inline constexpr int COMBO_SKIP_SHIFT = 1;
+    inline constexpr int NORMAL_SET_SHIFT = 3;
+    inline constexpr int ADDITION_SET_SHIFT = 5;
+    inline constexpr uint8_t ADDITIONS_MASK = 7;
+    inline constexpr uint8_t SAMPLE_SET_MASK = 3;
+    inline constexpr uint8_t TIMING_UNINHERITED = 1;
+    inline constexpr uint8_t TIMING_KIAI = 2;
+    inline constexpr uint32_t SET_VALIDATION = 1;
+    inline constexpr double SPAN_QUANT = 65535.0;
+    inline constexpr double SPINNER_SPAN_MS = 10.0;
+    inline constexpr double VELOCITY_QUANT = 1000.0;
+
+    struct NoteEvent
+    {
+        uint32_t Frame;
+        int16_t X;
+        int16_t Y;
+        uint8_t TypeMask;
+        uint8_t Flags;
+        uint8_t Sound;
+        uint8_t PrevBack;
+        uint16_t GeometrySlot;
+        uint16_t RefBack;
+    };
+
+    struct SliderGeometry
+    {
+        int16_t Ctrl[8];
+        uint16_t SpanQ;
+        uint16_t VelocityQ;
+        uint8_t Slides;
+        uint8_t Curve;
+        uint8_t TailAdditions;
+        uint8_t TailSets;
+    };
+
+    struct TimingRecord
+    {
+        double OffsetMs;
+        double BeatLength;
+        uint8_t Meter;
+        uint8_t Flags;
+        uint8_t SampleSet;
+        uint8_t Volume;
+        int32_t StateIndex;
+    };
+
+    struct SetRecord
+    {
+        uint64_t MfccFirstFrame;
+        uint32_t FrameCount;
+        uint32_t FirstDiff;
+        uint32_t DiffCount;
+        uint32_t Name;
+        uint32_t Flags;
+        uint32_t Reserved;
+    };
+
+    struct DiffRecord
+    {
+        uint32_t Set;
+        uint32_t FirstEvent;
+        uint32_t EventCount;
+        uint32_t FirstGeometry;
+        uint32_t GeometryCount;
+        uint32_t FirstTiming;
+        uint32_t TimingCount;
+        uint32_t Creator;
+        uint32_t Version;
+        uint32_t FrameCount;
+        double CircleSize;
+        double ApproachRate;
+        double OverallDifficulty;
+        double HpDrainRate;
+        double SliderMultiplier;
+        double SliderTickRate;
+        float Density;
+        float Bpm;
+        float Style[4];
+        uint32_t GeneralSampleSet;
+        uint32_t BeatmapId;
+        uint32_t Reserved[2];
+    };
+
+    static_assert(sizeof(NoteEvent) == 16);
+    static_assert(sizeof(SliderGeometry) == 24);
+    static_assert(sizeof(TimingRecord) == 24);
+    static_assert(sizeof(SetRecord) == 32);
+    static_assert(sizeof(DiffRecord) == 128);
+
+    constexpr int PrimaryType(uint8_t typeMask)
+    {
+        if(typeMask & TYPE_CIRCLE_BIT) return 0;
+        if(typeMask & TYPE_SLIDER_BIT) return 1;
+        if(typeMask & TYPE_SPINNER_BIT) return 2;
+
+        return 0;
+    }
+
+    constexpr int Additions(uint8_t sound)
+    {
+        return sound & ADDITIONS_MASK;
+    }
+
+    constexpr int NormalSet(uint8_t sound)
+    {
+        return (sound >> NORMAL_SET_SHIFT) & SAMPLE_SET_MASK;
+    }
+
+    constexpr int AdditionSet(uint8_t sound)
+    {
+        return (sound >> ADDITION_SET_SHIFT) & SAMPLE_SET_MASK;
+    }
+}

@@ -1,0 +1,140 @@
+#pragma once
+
+namespace osubilstm::config
+{
+    constexpr int AlignUp(int value, int alignment)
+    {
+        return (value + alignment - 1) / alignment * alignment;
+    }
+
+    inline constexpr int SAMPLE_RATE = 22050;
+    inline constexpr int FFT_SIZE = 2048;
+    inline constexpr int FFT_BINS = FFT_SIZE / 2 + 1;
+    inline constexpr int HOP_SIZE = 256;
+    inline constexpr int N_MELS = 256;
+    inline constexpr int N_MFCC = 64;
+    inline constexpr double MEL_F_MIN = 0.0;
+    inline constexpr double MEL_F_MAX = 11025.0;
+    inline constexpr double MEL_EPS = 1e-9;
+    inline constexpr double FRAME_DT_MS = 1000.0 * HOP_SIZE / SAMPLE_RATE;
+
+    inline constexpr double MFCC_CLIP_SIGMA = 6.0;
+    inline constexpr int MFCC_QUANT_MAX = 127;
+    inline constexpr float MFCC_DEQUANT_SCALE = static_cast<float>(MFCC_CLIP_SIGMA / MFCC_QUANT_MAX);
+
+    inline constexpr int N_COND = 12;
+    inline constexpr int COND_ROW = N_MFCC;
+    inline constexpr int BPM_ROW = COND_ROW + 6;
+    inline constexpr int KIAI_ROW = COND_ROW + 7;
+    inline constexpr int BEAT_SIN_ROW = COND_ROW + 8;
+    inline constexpr int STORED_INPUT_SIZE = N_MFCC + N_COND;
+    inline constexpr int N_GLOBAL = 2;
+    inline constexpr int DENSITY_ROW = STORED_INPUT_SIZE;
+    inline constexpr int PROGRESS_ROW = DENSITY_ROW + 1;
+    inline constexpr int N_STYLE = 4;
+    inline constexpr int STYLE_ROW = STORED_INPUT_SIZE + N_GLOBAL;
+    inline constexpr int RHYTHM_INPUT_SIZE = STYLE_ROW + N_STYLE;
+    inline constexpr int N_DRAFT = 16;
+    inline constexpr int DRAFT_ROW = RHYTHM_INPUT_SIZE;
+    inline constexpr int FULL_INPUT_SIZE = DRAFT_ROW + N_DRAFT;
+    inline constexpr int INPUT_ALIGNMENT = 8;
+
+    inline constexpr int STYLE_SLIDERS = 0;
+    inline constexpr int STYLE_TRIPLETS = 1;
+    inline constexpr int STYLE_STREAMS = 2;
+    inline constexpr int STYLE_SPACING = 3;
+    inline constexpr double STYLE_SPACING_PX = 400.0;
+    inline constexpr double DENSITY_MAX = 4.0;
+
+    inline constexpr int HIDDEN_SIZE = 256;
+    inline constexpr int NUM_LAYERS = 2;
+    inline constexpr float DROPOUT_RATE = 0.2f;
+    inline constexpr int WINDOW_SIZE = 1024;
+    inline constexpr int BATCH_SIZE = 64;
+    inline constexpr double WINDOW_COVERAGE = 1.5;
+
+    inline constexpr int N_BEZIER_PTS = 4;
+    inline constexpr double SLIDER_REL_RANGE_PX = 256.0;
+    inline constexpr double SLIDER_BEATS_MAX = 4.0;
+    inline constexpr double OSU_X_MAX = 512.0;
+    inline constexpr double OSU_Y_MAX = 384.0;
+    inline constexpr double STACK_PX = 8.0;
+    inline constexpr double DIST_BIN_PX = 16.0;
+    inline constexpr double MOVE_DIST_MAX_PX = 512.0;
+    inline constexpr int N_ANGLE_BINS = 24;
+    inline constexpr int N_DIST_BINS = 32;
+    inline constexpr int N_SHAPE = 2 * (N_BEZIER_PTS - 1);
+    inline constexpr double SHAPE_X_LO = -1.0;
+    inline constexpr double SHAPE_X_HI = 2.0;
+    inline constexpr double SHAPE_Y_LO = -1.5;
+    inline constexpr double SHAPE_Y_HI = 1.5;
+    inline constexpr int N_SHAPE_CLASSES = 19;
+    inline constexpr int SHAPE_SIGNATURE_POINTS = 8;
+    inline constexpr int N_ADDITIONS = 3;
+    inline constexpr int N_SAMPLE_SETS = 3;
+    inline constexpr int SAMPLE_LENIENCY_MS = 5;
+
+    inline constexpr int OUT_NOTE = 0;
+    inline constexpr int OUT_TYPE = 1;
+    inline constexpr int OUT_DIST = 4;
+    inline constexpr int OUT_ANGLE = OUT_DIST + N_DIST_BINS;
+    inline constexpr int OUT_SLIDER = OUT_ANGLE + N_ANGLE_BINS;
+    inline constexpr int OUT_SDIR = OUT_SLIDER;
+    inline constexpr int OUT_SLEN = OUT_SDIR + N_ANGLE_BINS;
+    inline constexpr int OUT_SHAPE = OUT_SLEN + N_DIST_BINS;
+    inline constexpr int OUT_SDUR = OUT_SHAPE + N_SHAPE;
+    inline constexpr int OUT_SHAPECLS = OUT_SDUR + 1;
+    inline constexpr int OUT_NC = OUT_SHAPECLS + N_SHAPE_CLASSES;
+    inline constexpr int OUT_ADD = OUT_NC + 1;
+    inline constexpr int OUT_NSET = OUT_ADD + N_ADDITIONS;
+    inline constexpr int OUT_ASET = OUT_NSET + N_SAMPLE_SETS;
+    inline constexpr int OUT_SIZE = OUT_ASET + N_SAMPLE_SETS;
+    inline constexpr int TGT_POS_MASK = OUT_SIZE;
+    inline constexpr int TGT_ANGLE_MASK = OUT_SIZE + 1;
+    inline constexpr int TGT_SHAPE_MASK = OUT_SIZE + 2;
+    inline constexpr int TGT_HS_MASK = OUT_SIZE + 3;
+    inline constexpr int MODEL_TARGET_SIZE = OUT_SIZE + 4;
+
+    inline constexpr double ALPHA = 0.60;
+    inline constexpr double BETA = 0.20;
+    inline constexpr double GAMMA = 0.12;
+    inline constexpr double DELTA = 0.08;
+    inline constexpr double ANGLE_W = 0.10;
+    inline constexpr double SDIR_W = 0.05;
+    inline constexpr double SLEN_W = 0.05;
+    inline constexpr double SHAPECLS_W = 0.05;
+    inline constexpr double NC_W = 0.10;
+    inline constexpr double ADD_W = 0.10;
+    inline constexpr double SSET_W = 0.05;
+    inline constexpr double TARGET_WIDEN = 0.25;
+    inline constexpr double LABEL_SMOOTH = 0.05;
+    inline constexpr double POS_WEIGHT_MAX = 150.0;
+    inline constexpr double VAL_FRACTION = 0.05;
+
+    inline constexpr double LEARNING_RATE = 1e-3;
+    inline constexpr int WARMUP_STEPS = 300;
+    inline constexpr double LR_MIN_RATIO = 0.02;
+    inline constexpr double ADAM_BETA1 = 0.9;
+    inline constexpr double ADAM_BETA2 = 0.999;
+    inline constexpr double ADAM_EPS = 1e-8;
+    inline constexpr double GRAD_CLIP = 5.0;
+    inline constexpr double WEIGHT_DECAY = 1e-2;
+    inline constexpr int PATIENCE = 3;
+
+    inline constexpr double MIRROR_PROB = 0.5;
+    inline constexpr double NOISE_PROB = 0.5;
+    inline constexpr float NOISE_SIGMA = 0.01f;
+    inline constexpr double PHASE_JITTER_FRAMES = 2.0;
+    inline constexpr double BPM_JITTER = 0.002;
+    inline constexpr double TIMING_JITTER_PROB = 0.5;
+    inline constexpr double PLACEMENT_MODE_PROB = 0.5;
+    inline constexpr double DRAFT_JITTER_PX = 4.0;
+
+    inline constexpr int PEAK_RADIUS = 2;
+    inline constexpr int CONTEXT_LAG = PEAK_RADIUS + 1;
+    inline constexpr int N_ONSET_THRESHOLDS = 7;
+    inline constexpr float ONSET_THRESHOLDS[N_ONSET_THRESHOLDS] = {0.5f, 0.6f, 0.7f, 0.8f, 0.85f, 0.9f, 0.93f};
+
+    inline constexpr float INITIAL_LOSS_SCALE = 32768.0f;
+    inline constexpr int LOSS_SCALE_GROWTH_INTERVAL = 1000;
+}
