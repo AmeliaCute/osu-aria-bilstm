@@ -1,0 +1,113 @@
+#include <pack/PackReader.hpp>
+#include <pack/PackWriter.hpp>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <fstream>
+#include <stdexcept>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <system_error>
+#include <unistd.h>
+
+namespace osubilstm::pack
+{
+    namespace
+    {
+        template <typename T>
+        void readArray(std::ifstream& file, std::vector<T>& target, size_t count)
+        {
+            target.resize(count);
+            file.read(reinterpret_cast<char*>(target.data()), static_cast<std::streamsize>(count * sizeof(T)));
+        }
+    }
+
+    PackReader::PackReader(const std::filesystem::path& directory)
+    {
+        readIndex(PackWriter::IndexPath(directory));
+        mapPack(PackWriter::PackPath(directory));
+    }
+
+    PackReader::~PackReader()
+    {
+        if(mapped) ::munmap(const_cast<std::byte*>(mapped), mappedBytes);
+    }
+
+    void PackReader::mapPack(const std::filesystem::path& path)
+    {
+        const int file = ::open(path.c_str(), O_RDONLY);
+
+        if(file < 0) throw std::system_error(errno, std::generic_category(), "open " + path.string());
+
+        struct stat status{};
+        ::fstat(file, &status);
+        mappedBytes = static_cast<size_t>(status.st_size);
+        void* address = ::mmap(nullptr, mappedBytes, PROT_READ, MAP_SHARED, file, 0);
+        ::close(file);
+
+        if(address == MAP_FAILED) throw std::system_error(errno, std::generic_category(), "mmap " + path.string());
+
+        mapped = static_cast<const std::byte*>(address);
+        std::memcpy(&header, mapped, sizeof(header));
+
+        if(header.Magic != PACK_MAGIC || header.Version != FORMAT_VERSION) throw std::runtime_error("not an osubilstm pack: " + path.string());
+        if(header.TimingOffset + header.TimingBytes > mappedBytes) throw std::runtime_error("truncated pack: " + path.string());
+    }
+
+    void PackReader::readIndex(const std::filesystem::path& path)
+    {
+        std::ifstream file(path, std::ios::binary);
+
+        if(!file) throw std::runtime_error("cannot open " + path.string());
+
+        file.read(reinterpret_cast<char*>(&index), sizeof(index));
+
+        if(index.Magic != INDEX_MAGIC || index.Version != FORMAT_VERSION) throw std::runtime_error("not an osubilstm index: " + path.string());
+
+        readArray(file, sets, index.SetCount);
+        readArray(file, diffs, index.DiffCount);
+        readArray(file, strings, index.StringBytes);
+
+        if(!file) throw std::runtime_error("truncated index: " + path.string());
+    }
+
+    std::span<const int8_t> PackReader::Mfcc() const
+    {
+        return section<int8_t>(header.MfccOffset, header.MfccBytes);
+    }
+
+    std::span<const NoteEvent> PackReader::Events() const
+    {
+        return section<NoteEvent>(header.EventsOffset, header.EventsBytes);
+    }
+
+    std::span<const SliderGeometry> PackReader::Geometry() const
+    {
+        return section<SliderGeometry>(header.GeometryOffset, header.GeometryBytes);
+    }
+
+    std::span<const TimingRecord> PackReader::Timing() const
+    {
+        return section<TimingRecord>(header.TimingOffset, header.TimingBytes);
+    }
+
+    std::span<const int8_t> PackReader::SetMfcc(const SetRecord& set) const
+    {
+        return Mfcc().subspan(set.MfccFirstFrame * config::N_MFCC, static_cast<size_t>(set.FrameCount) * config::N_MFCC);
+    }
+
+    std::string_view PackReader::String(uint32_t offset) const
+    {
+        return {strings.data() + offset};
+    }
+
+    MfccStatistics PackReader::Statistics() const
+    {
+        MfccStatistics statistics;
+        std::copy(std::begin(index.Mean), std::end(index.Mean), statistics.Mean.begin());
+        std::copy(std::begin(index.StdDev), std::end(index.StdDev), statistics.StdDev.begin());
+        return statistics;
+    }
+}
