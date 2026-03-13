@@ -5,6 +5,9 @@
 namespace osubilstm::pack
 {
     inline constexpr uint16_t NO_GEOMETRY = 0xFFFF;
+    inline constexpr int NOTE_CIRCLE = 0;
+    inline constexpr int NOTE_SLIDER = 1;
+    inline constexpr int NOTE_SPINNER = 2;
     inline constexpr uint8_t TYPE_CIRCLE_BIT = 1;
     inline constexpr uint8_t TYPE_SLIDER_BIT = 2;
     inline constexpr uint8_t TYPE_SPINNER_BIT = 4;
@@ -102,11 +105,11 @@ namespace osubilstm::pack
 
     constexpr int PrimaryType(uint8_t typeMask)
     {
-        if(typeMask & TYPE_CIRCLE_BIT) return 0;
-        if(typeMask & TYPE_SLIDER_BIT) return 1;
-        if(typeMask & TYPE_SPINNER_BIT) return 2;
+        if(typeMask & TYPE_CIRCLE_BIT) return NOTE_CIRCLE;
+        if(typeMask & TYPE_SLIDER_BIT) return NOTE_SLIDER;
+        if(typeMask & TYPE_SPINNER_BIT) return NOTE_SPINNER;
 
-        return 0;
+        return NOTE_CIRCLE;
     }
 
     constexpr int Additions(uint8_t sound)
