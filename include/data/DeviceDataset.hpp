@@ -1,0 +1,47 @@
+#pragma once
+
+#include <gpu/DeviceBuffer.hpp>
+#include <kernels/Batch.hpp>
+#include <pack/PackReader.hpp>
+
+#include <filesystem>
+
+namespace osubilstm::data
+{
+    enum class Residency
+    {
+        Automatic,
+        Device,
+        PinnedHost
+    };
+
+    class DeviceDataset
+    {
+        public:
+        DeviceDataset(const pack::PackReader& pack, const std::filesystem::path& directory, Residency residency, size_t reservedBytes);
+
+        const kernels::DatasetView& View() const { return view; }
+
+        bool OnDevice() const { return onDevice; }
+
+        size_t DeviceBytes() const { return deviceBytes; }
+
+        double UploadSeconds() const { return uploadSeconds; }
+
+        private:
+        kernels::DatasetView view;
+        gpu::DeviceBuffer<int8_t> mfcc;
+        gpu::PinnedBuffer<int8_t> hostMfcc;
+        gpu::DeviceBuffer<pack::NoteEvent> events;
+        gpu::DeviceBuffer<pack::SliderGeometry> geometry;
+        gpu::DeviceBuffer<pack::TimingRecord> timing;
+        gpu::DeviceBuffer<pack::DiffRecord> diffs;
+        gpu::DeviceBuffer<pack::SetRecord> sets;
+        bool onDevice = false;
+        size_t deviceBytes = 0;
+        double uploadSeconds = 0.0;
+
+        void uploadMfccToDevice(const pack::PackReader& pack, const std::filesystem::path& packPath);
+        void loadMfccToPinned(const pack::PackReader& pack, const std::filesystem::path& packPath);
+    };
+}

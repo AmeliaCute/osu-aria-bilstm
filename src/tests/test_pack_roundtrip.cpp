@@ -1,10 +1,10 @@
 #include <pack/PackReader.hpp>
 #include <pack/PackWriter.hpp>
+#include <tests/TestSupport.hpp>
 
 #include <cstring>
 #include <filesystem>
 #include <random>
-#include <tests/TestSupport.hpp>
 
 namespace
 {

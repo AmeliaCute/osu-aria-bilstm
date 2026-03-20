@@ -27,7 +27,7 @@ SeparateDefinitionBlocks: Always
 SortIncludes: CaseSensitive
 IncludeBlocks: Regroup
 IncludeCategories:
-  - Regex: '^<(core|gpu|kernels|audio|osu|pack|data|model|train)/'
+  - Regex: '^<(core|gpu|kernels|audio|osu|pack|data|model|train|tests)/'
     Priority: 1
   - Regex: '^<(cuda|cublas|cufft|curand|cudnn|nvml|mma|cooperative_groups)'
     Priority: 2

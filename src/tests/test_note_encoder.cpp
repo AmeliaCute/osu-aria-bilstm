@@ -2,10 +2,10 @@
 #include <kernels/HostMath.hpp>
 #include <osu/Beatmap.hpp>
 #include <pack/NoteEncoder.hpp>
+#include <tests/TestSupport.hpp>
 
 #include <cmath>
 #include <string_view>
-#include <tests/TestSupport.hpp>
 
 namespace
 {

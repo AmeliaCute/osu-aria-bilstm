@@ -3,6 +3,8 @@
 #include <pack/PackBuilder.hpp>
 #include <pack/PackReader.hpp>
 #include <pack/SetLoader.hpp>
+#include <tests/PackFixture.hpp>
+#include <tests/ReferenceData.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -13,7 +15,6 @@
 #include <iostream>
 #include <map>
 #include <set>
-#include <tests/TestSupport.hpp>
 
 namespace
 {
@@ -22,37 +23,9 @@ namespace
     using osubilstm::config::N_MFCC;
     using osubilstm::config::STORED_INPUT_SIZE;
 
-    struct ReferenceNote
-    {
-        int Frame = 0;
-        uint8_t Type = 0;
-        float HeadX = 0.0f;
-        float HeadY = 0.0f;
-        float ExitX = 0.0f;
-        float ExitY = 0.0f;
-        uint8_t HitSound = 0;
-        uint8_t Additions = 0;
-        uint8_t NormalSet = 0;
-        uint8_t AdditionSet = 0;
-    };
-
-    struct ReferenceDiff
-    {
-        int Frames = 0;
-        double Density = 0.0;
-        double Bpm = 0.0;
-        float Style[4] = {};
-        std::vector<ReferenceNote> Notes;
-    };
-
-    struct ReferenceMatrix
-    {
-        int Rows = 0;
-        int Columns = 0;
-        std::vector<float> Values;
-
-        float At(int row, int column) const { return Values[static_cast<size_t>(column) * Rows + row]; }
-    };
+    using osubilstm::tests::ReferenceDiff;
+    using osubilstm::tests::ReferenceMatrix;
+    using osubilstm::tests::ReferenceNote;
 
     struct Tally
     {
@@ -73,117 +46,6 @@ namespace
 
         double Rms() const { return Count ? std::sqrt(SumSquared / Count) : 0.0; }
     };
-
-    template <typename T>
-    void read(std::ifstream& file, T& value)
-    {
-        file.read(reinterpret_cast<char*>(&value), sizeof(T));
-    }
-
-    std::map<std::string, ReferenceDiff> loadSongIndex(const fs::path& path, const std::set<std::string>& wantedSets)
-    {
-        std::ifstream file(path, std::ios::binary);
-        uint32_t magic = 0;
-        uint32_t version = 0;
-        uint32_t count = 0;
-        read(file, magic);
-        read(file, version);
-        read(file, count);
-        std::map<std::string, ReferenceDiff> diffs;
-
-        for(uint32_t entry = 0; entry < count && file; ++entry)
-        {
-            uint16_t length = 0;
-            read(file, length);
-            std::string id(length, '\0');
-            file.read(id.data(), length);
-            uint64_t size = 0;
-            int64_t mtime = 0;
-            ReferenceDiff diff;
-            uint32_t notes = 0;
-            read(file, size);
-            read(file, mtime);
-            read(file, diff.Frames);
-            read(file, diff.Density);
-            read(file, diff.Bpm);
-            file.read(reinterpret_cast<char*>(diff.Style), sizeof(diff.Style));
-            read(file, notes);
-            diff.Notes.resize(notes);
-
-            for(ReferenceNote& note : diff.Notes)
-            {
-                read(file, note.Frame);
-                read(file, note.Type);
-                read(file, note.HeadX);
-                read(file, note.HeadY);
-                read(file, note.ExitX);
-                read(file, note.ExitY);
-                read(file, note.HitSound);
-                read(file, note.Additions);
-                read(file, note.NormalSet);
-                read(file, note.AdditionSet);
-            }
-
-            if(wantedSets.contains(id.substr(0, id.rfind("_d")))) diffs.emplace(id, std::move(diff));
-        }
-
-        return diffs;
-    }
-
-    ReferenceMatrix loadMatrix(const fs::path& path)
-    {
-        std::ifstream file(path, std::ios::binary);
-        uint32_t magic = 0;
-        ReferenceMatrix matrix;
-        read(file, magic);
-        read(file, matrix.Rows);
-        read(file, matrix.Columns);
-        matrix.Values.resize(static_cast<size_t>(matrix.Rows) * matrix.Columns);
-        file.read(reinterpret_cast<char*>(matrix.Values.data()), static_cast<std::streamsize>(matrix.Values.size() * sizeof(float)));
-        return matrix;
-    }
-
-    std::vector<std::string> overlappingSets(const fs::path& processed, const fs::path& raw, size_t limit)
-    {
-        std::set<std::string> processedSets;
-
-        for(const fs::directory_entry& entry : fs::directory_iterator(processed))
-        {
-            const std::string name = entry.path().filename().string();
-
-            if(name.ends_with("_d0.tgt.bin")) processedSets.insert(name.substr(0, name.size() - 11));
-        }
-
-        std::vector<std::string> sets;
-
-        for(const std::string& name : processedSets)
-        {
-            if(sets.size() >= limit) break;
-            if(fs::exists(raw / (name + ".osz"))) sets.push_back(name);
-        }
-
-        return sets;
-    }
-
-    osubilstm::pack::DiffRecord const* matchDiff(const osubilstm::pack::PackReader& pack, const osubilstm::pack::SetRecord& set, const ReferenceDiff& reference)
-    {
-        const auto events = pack.Events();
-
-        for(uint32_t d = set.FirstDiff; d < set.FirstDiff + set.DiffCount; ++d)
-        {
-            const osubilstm::pack::DiffRecord& diff = pack.Diffs()[d];
-
-            if(diff.EventCount != reference.Notes.size()) continue;
-
-            bool same = true;
-
-            for(uint32_t i = 0; i < diff.EventCount && same; ++i) same = static_cast<int>(events[diff.FirstEvent + i].Frame) == reference.Notes[i].Frame;
-
-            if(same) return &diff;
-        }
-
-        return nullptr;
-    }
 
     void compareNotes(const osubilstm::pack::PackReader& pack, const osubilstm::pack::DiffRecord& diff, const ReferenceDiff& reference, osubilstm::tests::Checker& checker, Tally& positions, size_t& fieldMismatches)
     {
@@ -237,7 +99,7 @@ int main()
     }
 
     const size_t limit = std::stoul(osubilstm::tests::EnvironmentOr("OSUBILSTM_PARITY_SETS", "40"));
-    const std::vector<std::string> names = overlappingSets(processed, raw, limit);
+    const std::vector<std::string> names = osubilstm::tests::OverlappingSets(processed, raw, limit);
     const fs::path output = fs::path(osubilstm::tests::ScratchDirectory()) / "osubilstm_pack_parity";
     osubilstm::pack::BuildOptions options;
     options.Inputs = {raw};
@@ -251,7 +113,7 @@ int main()
 
     const osubilstm::pack::PackReader pack(output);
     const auto statistics = pack.Statistics();
-    const std::map<std::string, ReferenceDiff> reference = loadSongIndex(processed / "song_index.bin", {names.begin(), names.end()});
+    const std::map<std::string, ReferenceDiff> reference = osubilstm::tests::LoadSongIndex(processed / "song_index.bin", {names.begin(), names.end()});
     osubilstm::pack::MfccEnginePool pool(1);
     Tally rawMfcc;
     Tally quantized;
@@ -265,7 +127,7 @@ int main()
     for(const osubilstm::pack::SetRecord& set : pack.Sets())
     {
         const std::string name(pack.String(set.Name));
-        const ReferenceMatrix first = loadMatrix(processed / (name + "_d0.mfcc.bin"));
+        const ReferenceMatrix first = osubilstm::tests::LoadMatrix(processed / (name + "_d0.mfcc.bin"));
         frameMismatches += first.Columns == static_cast<int>(set.FrameCount) ? 0 : 1;
 
         if(first.Columns != static_cast<int>(set.FrameCount)) continue;
@@ -290,13 +152,13 @@ int main()
             if(found == reference.end()) continue;
 
             ++referenceDiffs;
-            const osubilstm::pack::DiffRecord* diff = matchDiff(pack, set, found->second);
+            const osubilstm::pack::DiffRecord* diff = osubilstm::tests::MatchDiff(pack, set, found->second);
 
             if(!diff) continue;
 
             ++matchedDiffs;
             compareNotes(pack, *diff, found->second, checker, positions, fieldMismatches);
-            compareConditioning(pack, *diff, loadMatrix(processed / std::format("{}_d{}.mfcc.bin", name, d)), conditioning);
+            compareConditioning(pack, *diff, osubilstm::tests::LoadMatrix(processed / std::format("{}_d{}.mfcc.bin", name, d)), conditioning);
         }
     }
 
