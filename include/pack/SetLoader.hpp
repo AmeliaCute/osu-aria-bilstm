@@ -2,6 +2,7 @@
 
 #include <kernels/Mfcc.hpp>
 #include <osu/Beatmap.hpp>
+#include <osu/OszArchive.hpp>
 
 #include <condition_variable>
 #include <filesystem>
@@ -44,4 +45,5 @@ namespace osubilstm::pack
     };
 
     LoadedSet LoadSet(const std::filesystem::path& oszPath, MfccEnginePool& pool);
+    LoadedSet LoadSet(const osu::OszArchive& archive, const std::string& name, MfccEnginePool& pool);
 }

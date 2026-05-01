@@ -42,4 +42,5 @@ namespace osubilstm::pack
     void Quantize(std::span<const float> frames, const MfccStatistics& statistics, std::span<int8_t> quantized, QuantizationTally& tally);
     float Dequantize(int8_t value);
     MfccStatistics LoadStatisticsJson(const std::filesystem::path& path);
+    void SaveStatisticsJson(const MfccStatistics& statistics, const std::filesystem::path& path);
 }

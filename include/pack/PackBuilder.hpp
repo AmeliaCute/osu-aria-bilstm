@@ -1,10 +1,13 @@
 #pragma once
 
 #include <pack/PackWriter.hpp>
+#include <pack/SetLoader.hpp>
 #include <pack/Statistics.hpp>
 
+#include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -22,6 +25,14 @@ namespace osubilstm::pack
         int Limit = 0;
     };
 
+    struct SetSource
+    {
+        std::string Name;
+        std::function<std::vector<std::byte>()> Fetch;
+        std::map<uint32_t, float> StarRatings;
+        std::map<std::string, float> StarsByVersion;
+    };
+
     struct BuildReport
     {
         PackSummary Summary;
@@ -34,6 +45,11 @@ namespace osubilstm::pack
 
     using ProgressCallback = std::function<void(size_t done, size_t total, const std::string& stage)>;
 
+    int WorkerCount(int requested);
     std::vector<std::filesystem::path> FindArchives(const BuildOptions& options);
+    std::vector<SetSource> FileSources(const std::vector<std::filesystem::path>& archives);
+    MfccStatistics EstimateStatistics(const std::vector<SetSource>& sample, int workers, MfccEnginePool& pool, const ProgressCallback& progress);
+    BuildReport BuildFromSources(const std::vector<SetSource>& sources, const std::filesystem::path& output, const MfccStatistics& statistics, int workers, MfccEnginePool& pool, const ProgressCallback& progress);
     BuildReport BuildPack(const BuildOptions& options, const ProgressCallback& progress);
+    PackSummary MergePacks(const std::vector<std::filesystem::path>& shards, const std::filesystem::path& output, const ProgressCallback& progress);
 }

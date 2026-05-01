@@ -1,11 +1,12 @@
 #include <pack/PackBuilder.hpp>
-#include <pack/SetLoader.hpp>
+#include <pack/PackReader.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
-#include <map>
+#include <fstream>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -17,11 +18,6 @@ namespace osubilstm::pack
     {
         constexpr size_t REORDER_WINDOW_PER_WORKER = 4;
 
-        int workerCount(const BuildOptions& options)
-        {
-            return options.Workers > 0 ? options.Workers : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
-        }
-
         template <typename Work>
         void runWorkers(int workers, size_t count, Work&& work)
         {
@@ -30,9 +26,9 @@ namespace osubilstm::pack
 
             for(int worker = 0; worker < workers; ++worker)
             {
-                threads.emplace_back([&]
-                                     {
-                    for(size_t index = next++; index < count; index = next++) work(index); });
+                threads.emplace_back([&] {
+                    for(size_t index = next++; index < count; index = next++) work(index);
+                });
             }
         }
 
@@ -44,8 +40,7 @@ namespace osubilstm::pack
             void Put(size_t index, std::optional<EncodedSet> result)
             {
                 std::unique_lock lock(mutex);
-                changed.wait(lock, [&]
-                             { return index < nextIndex + window; });
+                changed.wait(lock, [&] { return index < nextIndex + window; });
                 ready.emplace(index, std::move(result));
                 changed.notify_all();
             }
@@ -53,8 +48,7 @@ namespace osubilstm::pack
             std::optional<EncodedSet> Take()
             {
                 std::unique_lock lock(mutex);
-                changed.wait(lock, [&]
-                             { return ready.contains(nextIndex); });
+                changed.wait(lock, [&] { return ready.contains(nextIndex); });
                 std::optional<EncodedSet> result = std::move(ready.at(nextIndex));
                 ready.erase(nextIndex++);
                 changed.notify_all();
@@ -69,54 +63,31 @@ namespace osubilstm::pack
             std::map<size_t, std::optional<EncodedSet>> ready;
         };
 
-        std::vector<std::filesystem::path> sampleArchives(const std::vector<std::filesystem::path>& archives, int limit)
+        std::vector<std::byte> readFile(const std::filesystem::path& path)
         {
-            if(limit <= 0 || archives.size() <= static_cast<size_t>(limit)) return archives;
-
-            std::vector<std::filesystem::path> sample;
-            const size_t step = archives.size() / static_cast<size_t>(limit);
-
-            for(size_t i = 0; i < archives.size() && sample.size() < static_cast<size_t>(limit); i += step) sample.push_back(archives[i]);
-
-            return sample;
+            std::ifstream file(path, std::ios::binary | std::ios::ate);
+            std::vector<std::byte> bytes(static_cast<size_t>(file.tellg()));
+            file.seekg(0);
+            file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            return bytes;
         }
 
-        std::optional<LoadedSet> tryLoad(const std::filesystem::path& archive, MfccEnginePool& pool)
+        LoadedSet loadSource(const SetSource& source, MfccEnginePool& pool)
         {
-            try
-            {
-                return LoadSet(archive, pool);
-            }
-            catch(const std::exception&)
-            {
-                return std::nullopt;
-            }
+            return LoadSet(osu::OszArchive(source.Fetch()), source.Name, pool);
         }
 
-        MfccStatistics estimateStatistics(const std::vector<std::filesystem::path>& archives, const BuildOptions& options, MfccEnginePool& pool, const ProgressCallback& progress)
+        float starRating(const SetSource& source, const osu::Beatmap& map)
         {
-            if(!options.StatisticsFrom.empty()) return LoadStatisticsJson(options.StatisticsFrom);
+            const auto byId = source.StarRatings.find(static_cast<uint32_t>(std::max(map.BeatmapId, 0)));
 
-            const std::vector<std::filesystem::path> sample = sampleArchives(archives, options.StatisticsSets);
-            WelfordAccumulator total;
-            std::mutex mutex;
-            std::atomic<size_t> done{0};
+            if(byId != source.StarRatings.end()) return byId->second;
 
-            runWorkers(workerCount(options), sample.size(), [&](size_t index)
-                       {
-                WelfordAccumulator local;
-                const std::optional<LoadedSet> loaded = tryLoad(sample[index], pool);
-
-                if(loaded) local.Add(loaded->Mfcc);
-
-                std::lock_guard lock(mutex);
-                total.Merge(local);
-                progress(++done, sample.size(), "statistics"); });
-
-            return total.Finish();
+            const auto byVersion = source.StarsByVersion.find(osu::ToLower(map.Version));
+            return byVersion == source.StarsByVersion.end() ? 0.0f : byVersion->second;
         }
 
-        EncodedSet encodeSet(LoadedSet&& loaded, const MfccStatistics& statistics, QuantizationTally& tally)
+        EncodedSet encodeSet(LoadedSet&& loaded, const SetSource& source, const MfccStatistics& statistics, QuantizationTally& tally)
         {
             EncodedSet set;
             set.Name = loaded.Name;
@@ -124,10 +95,70 @@ namespace osubilstm::pack
             set.Mfcc.resize(loaded.Mfcc.size());
             Quantize(loaded.Mfcc, statistics, set.Mfcc, tally);
 
-            for(const LoadedMap& map : loaded.Maps) set.Diffs.push_back(EncodeDiff(map.Map, loaded.FrameCount));
+            for(const LoadedMap& map : loaded.Maps)
+            {
+                EncodedDiff diff = EncodeDiff(map.Map, loaded.FrameCount);
+                diff.Record.StarRating = starRating(source, map.Map);
+                set.Diffs.push_back(std::move(diff));
+            }
 
             return set;
         }
+
+        std::optional<EncodedSet> processSource(const SetSource& source, const MfccStatistics& statistics, MfccEnginePool& pool, QuantizationTally& tally, uint32_t& dropped, std::string& failure)
+        {
+            try
+            {
+                LoadedSet loaded = loadSource(source, pool);
+                dropped = loaded.DroppedDiffs;
+                return encodeSet(std::move(loaded), source, statistics, tally);
+            }
+            catch(const std::exception& error)
+            {
+                failure = source.Name + ": " + error.what();
+                return std::nullopt;
+            }
+        }
+
+        EncodedSet readBack(const PackReader& pack, const SetRecord& record)
+        {
+            EncodedSet set;
+            set.Name = pack.String(record.Name);
+            set.FrameCount = record.FrameCount;
+            const std::span<const int8_t> codes = pack.SetMfcc(record);
+            set.Mfcc.assign(codes.begin(), codes.end());
+
+            for(uint32_t d = record.FirstDiff; d < record.FirstDiff + record.DiffCount; ++d)
+            {
+                const DiffRecord& source = pack.Diffs()[d];
+                EncodedDiff diff;
+                diff.Record = source;
+                diff.Creator = pack.String(source.Creator);
+                diff.Version = pack.String(source.Version);
+                const auto events = pack.Events().subspan(source.FirstEvent, source.EventCount);
+                const auto geometry = pack.Geometry().subspan(source.FirstGeometry, source.GeometryCount);
+                const auto timing = pack.Timing().subspan(source.FirstTiming, source.TimingCount);
+                diff.Events.assign(events.begin(), events.end());
+                diff.Geometry.assign(geometry.begin(), geometry.end());
+                diff.Timing.assign(timing.begin(), timing.end());
+                set.Diffs.push_back(std::move(diff));
+            }
+
+            return set;
+        }
+
+        void addTally(const IndexHeader& index, QuantizationTally& tally)
+        {
+            const double values = static_cast<double>(index.TotalFrames) * config::N_MFCC;
+            tally.Values += static_cast<uint64_t>(values);
+            tally.Clipped += static_cast<uint64_t>(std::llround(index.ClipFraction * values));
+            tally.SquaredError += index.QuantizationRms * index.QuantizationRms * values;
+        }
+    }
+
+    int WorkerCount(int requested)
+    {
+        return requested > 0 ? requested : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
     }
 
     std::vector<std::filesystem::path> FindArchives(const BuildOptions& options)
@@ -155,39 +186,57 @@ namespace osubilstm::pack
         return archives;
     }
 
-    BuildReport BuildPack(const BuildOptions& options, const ProgressCallback& progress)
+    std::vector<SetSource> FileSources(const std::vector<std::filesystem::path>& archives)
+    {
+        std::vector<SetSource> sources;
+
+        for(const std::filesystem::path& archive : archives) sources.push_back({archive.stem().string(), [archive] { return readFile(archive); }, {}, {}});
+
+        return sources;
+    }
+
+    MfccStatistics EstimateStatistics(const std::vector<SetSource>& sample, int workers, MfccEnginePool& pool, const ProgressCallback& progress)
+    {
+        WelfordAccumulator total;
+        std::mutex mutex;
+        std::atomic<size_t> done{0};
+
+        runWorkers(workers, sample.size(), [&](size_t index) {
+            WelfordAccumulator local;
+
+            try
+            {
+                local.Add(loadSource(sample[index], pool).Mfcc);
+            }
+            catch(const std::exception&)
+            {
+                local = WelfordAccumulator{};
+            }
+
+            std::lock_guard lock(mutex);
+            total.Merge(local);
+            progress(++done, sample.size(), "statistics");
+        });
+
+        return total.Finish();
+    }
+
+    BuildReport BuildFromSources(const std::vector<SetSource>& sources, const std::filesystem::path& output, const MfccStatistics& statistics, int workers, MfccEnginePool& pool, const ProgressCallback& progress)
     {
         const auto start = std::chrono::steady_clock::now();
-        const std::vector<std::filesystem::path> archives = FindArchives(options);
-        const int workers = workerCount(options);
-        MfccEnginePool pool(options.GpuEngines);
-        const MfccStatistics statistics = estimateStatistics(archives, options, pool, progress);
-        PackWriter writer(options.Output, statistics);
+        PackWriter writer(output, statistics);
         OrderedResults results(REORDER_WINDOW_PER_WORKER * static_cast<size_t>(workers));
         BuildReport report;
-        report.FoundSets = archives.size();
+        report.FoundSets = sources.size();
         QuantizationTally tally;
         std::mutex mutex;
 
-        std::jthread producer([&]
-                              { runWorkers(workers, archives.size(), [&](size_t index)
-                                           {
-                std::optional<EncodedSet> encoded;
+        std::jthread producer([&] {
+            runWorkers(workers, sources.size(), [&](size_t index) {
                 QuantizationTally local;
                 uint32_t dropped = 0;
                 std::string failure;
-
-                try
-                {
-                    LoadedSet loaded = LoadSet(archives[index], pool);
-                    dropped = loaded.DroppedDiffs;
-                    encoded = encodeSet(std::move(loaded), statistics, local);
-                }
-                catch(const std::exception& error)
-                {
-                    failure = archives[index].filename().string() + ": " + error.what();
-                }
-
+                std::optional<EncodedSet> encoded = processSource(sources[index], statistics, pool, local, dropped, failure);
                 std::unique_lock lock(mutex);
                 tally.Merge(local);
                 report.DroppedDiffs += dropped;
@@ -195,9 +244,11 @@ namespace osubilstm::pack
                 if(!failure.empty()) report.Failures.push_back(std::move(failure));
 
                 lock.unlock();
-                results.Put(index, std::move(encoded)); }); });
+                results.Put(index, std::move(encoded));
+            });
+        });
 
-        for(size_t index = 0; index < archives.size(); ++index)
+        for(size_t index = 0; index < sources.size(); ++index)
         {
             const std::optional<EncodedSet> set = results.Take();
 
@@ -207,12 +258,47 @@ namespace osubilstm::pack
                 ++report.PackedSets;
             }
 
-            progress(index + 1, archives.size(), "pack");
+            progress(index + 1, sources.size(), "pack");
         }
 
         producer.join();
         report.Summary = writer.Finish(tally, report.DroppedDiffs);
         report.Seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         return report;
+    }
+
+    BuildReport BuildPack(const BuildOptions& options, const ProgressCallback& progress)
+    {
+        const std::vector<SetSource> sources = FileSources(FindArchives(options));
+        const int workers = WorkerCount(options.Workers);
+        MfccEnginePool pool(options.GpuEngines);
+        const size_t sampleSize = std::min(sources.size(), static_cast<size_t>(std::max(options.StatisticsSets, 1)));
+        const std::vector<SetSource> sample(sources.begin(), sources.begin() + static_cast<long>(sampleSize));
+        const MfccStatistics statistics = options.StatisticsFrom.empty() ? EstimateStatistics(sample, workers, pool, progress) : LoadStatisticsJson(options.StatisticsFrom);
+        return BuildFromSources(sources, options.Output, statistics, workers, pool, progress);
+    }
+
+    PackSummary MergePacks(const std::vector<std::filesystem::path>& shards, const std::filesystem::path& output, const ProgressCallback& progress)
+    {
+        if(shards.empty()) throw std::invalid_argument("no shard to merge");
+
+        std::optional<PackWriter> writer;
+        QuantizationTally tally;
+        uint32_t dropped = 0;
+
+        for(size_t s = 0; s < shards.size(); ++s)
+        {
+            const PackReader shard(shards[s]);
+
+            if(!writer) writer.emplace(output, shard.Statistics());
+
+            for(const SetRecord& record : shard.Sets()) writer->Append(readBack(shard, record));
+
+            addTally(shard.Index(), tally);
+            dropped += shard.Index().DroppedDiffs;
+            progress(s + 1, shards.size(), "merge");
+        }
+
+        return writer->Finish(tally, dropped);
     }
 }

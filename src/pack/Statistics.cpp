@@ -116,4 +116,13 @@ namespace osubilstm::pack
         std::ranges::copy(deviation, statistics.StdDev.begin());
         return statistics;
     }
+
+    void SaveStatisticsJson(const MfccStatistics& statistics, const std::filesystem::path& path)
+    {
+        const nlohmann::json json = {{"mean", statistics.Mean}, {"stddev", statistics.StdDev}};
+        std::ofstream file(path, std::ios::trunc);
+        file << json.dump(2);
+
+        if(!file) throw std::runtime_error("cannot write " + path.string());
+    }
 }

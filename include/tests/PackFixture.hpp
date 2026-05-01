@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -52,5 +53,16 @@ namespace osubilstm::tests
         options.OnlySets = OverlappingSets(ProcessedDirectory(), RawDirectory(), setCount);
         pack::BuildPack(options, [](size_t, size_t, const std::string&) {});
         return directory;
+    }
+
+    inline std::optional<std::filesystem::path> PackForTests()
+    {
+        if(ReferenceDataAvailable()) return FixturePack(40);
+
+        const std::filesystem::path existing = EnvironmentOr("OSUBILSTM_PACK_DIR", "/mnt/Fat SSD/Osu-BiLSTM/dataset/pack");
+
+        if(std::filesystem::exists(pack::PackWriter::IndexPath(existing))) return existing;
+
+        return std::nullopt;
     }
 }

@@ -57,8 +57,7 @@ namespace osubilstm::pack
         uint32_t keepMapsUsing(std::vector<LoadedMap>& maps, const std::string& lowerAudio)
         {
             const size_t before = maps.size();
-            std::erase_if(maps, [&](const LoadedMap& map)
-                          { return osu::ToLower(map.Map.AudioFilename) != lowerAudio; });
+            std::erase_if(maps, [&](const LoadedMap& map) { return osu::ToLower(map.Map.AudioFilename) != lowerAudio; });
             return static_cast<uint32_t>(before - maps.size());
         }
     }
@@ -71,8 +70,7 @@ namespace osubilstm::pack
     std::unique_ptr<kernels::MfccEngine> MfccEnginePool::acquire()
     {
         std::unique_lock lock(mutex);
-        available.wait(lock, [&]
-                       { return !idle.empty(); });
+        available.wait(lock, [&] { return !idle.empty(); });
         std::unique_ptr<kernels::MfccEngine> engine = std::move(idle.back());
         idle.pop_back();
         return engine;
@@ -101,9 +99,13 @@ namespace osubilstm::pack
 
     LoadedSet LoadSet(const std::filesystem::path& oszPath, MfccEnginePool& pool)
     {
-        const osu::OszArchive archive(oszPath);
+        return LoadSet(osu::OszArchive(oszPath), oszPath.stem().string(), pool);
+    }
+
+    LoadedSet LoadSet(const osu::OszArchive& archive, const std::string& name, MfccEnginePool& pool)
+    {
         LoadedSet set;
-        set.Name = oszPath.stem().string();
+        set.Name = name;
         set.Maps = readStandardMaps(archive);
 
         if(set.Maps.empty()) throw std::runtime_error("no osu!standard difficulty");
