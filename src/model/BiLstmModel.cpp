@@ -132,8 +132,7 @@ namespace osubilstm::model
         const int rows = options.Shape.OutputRows;
         const cudaDataType_t type = dataType();
         const cublasComputeType_t compute = computeType();
-        auto make = [&](gpu::MatmulShape shape, cudaDataType_t outputType)
-        {
+        auto make = [&](gpu::MatmulShape shape, cudaDataType_t outputType) {
             shape.TypeA = type;
             shape.TypeB = type;
             shape.TypeC = outputType;

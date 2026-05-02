@@ -126,8 +126,7 @@ namespace
 
         for(int sample = 0; sample < BATCH; ++sample)
         {
-            auto note = [&](int time)
-            {
+            auto note = [&](int time) {
                 return time >= 0 && time < WINDOW && problem.Notes[sample * WINDOW + time];
             };
 

@@ -37,6 +37,7 @@ endif()
 find_package(CUDAToolkit 13.2 REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(nlohmann_json REQUIRED)
+find_package(CURL REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswresample)
 pkg_check_modules(URING REQUIRED IMPORTED_TARGET liburing)
@@ -66,6 +67,7 @@ osubilstm_module(kernels osubilstm_gpu CUDA::cufft)
 osubilstm_module(audio osubilstm_core PkgConfig::FFMPEG)
 osubilstm_module(osu osubilstm_core ZLIB::ZLIB)
 osubilstm_module(pack osubilstm_osu osubilstm_audio osubilstm_kernels nlohmann_json::nlohmann_json)
+osubilstm_module(fetch osubilstm_core CURL::libcurl nlohmann_json::nlohmann_json)
 osubilstm_module(data osubilstm_pack osubilstm_kernels PkgConfig::URING)
 osubilstm_module(model osubilstm_kernels nlohmann_json::nlohmann_json)
 osubilstm_module(train osubilstm_data osubilstm_model CUDA::nvml)
@@ -81,6 +83,7 @@ endfunction()
 
 osubilstm_executable(pack_build apps/pack_build.cpp osubilstm_pack)
 osubilstm_executable(train apps/train.cpp osubilstm_train)
+osubilstm_executable(dataset_build apps/dataset_build.cpp osubilstm_fetch osubilstm_pack)
 
 file(GLOB boundary_headers CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/include/core/*.hpp"

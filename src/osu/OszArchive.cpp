@@ -67,8 +67,7 @@ namespace osubilstm::osu
     std::string ToLower(std::string_view text)
     {
         std::string lower(text);
-        std::ranges::transform(lower, lower.begin(), [](unsigned char c)
-                               { return static_cast<char>(std::tolower(c)); });
+        std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return lower;
     }
 

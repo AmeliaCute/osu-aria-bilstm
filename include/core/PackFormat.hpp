@@ -94,7 +94,8 @@ namespace osubilstm::pack
         float Style[4];
         uint32_t GeneralSampleSet;
         uint32_t BeatmapId;
-        uint32_t Reserved[2];
+        float StarRating;
+        uint32_t Reserved;
     };
 
     static_assert(sizeof(NoteEvent) == 16);

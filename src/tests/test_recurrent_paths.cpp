@@ -82,8 +82,7 @@ namespace
         gpu::ThrowIfFailed(cudaMemcpy(targets.Data(), inputs.Targets.data(), targets.Bytes(), cudaMemcpyHostToDevice), "targets");
         gpu::ThrowIfFailed(cudaMemset(states.Data(), 0, states.Bytes()), "states");
         gpu::Graph graph;
-        graph.Capture(stream.Get(), [&]
-                      {
+        graph.Capture(stream.Get(), [&] {
             bilstm.RecordForward(deviceInputs.Data(), false, stream.Get());
             bilstm.RecordLoss(targets.Data(), states.Data(), 20.0f, stream.Get());
             bilstm.RecordBackward(false, stream.Get()); });

@@ -67,8 +67,7 @@ namespace
         osubilstm::gpu::ThrowIfFailed(cudaMemcpyAsync(values.Data(), host.Data(), values.Bytes(), cudaMemcpyHostToDevice, stream.Get()), "copy");
 
         osubilstm::gpu::Graph graph;
-        graph.Capture(stream.Get(), [&]
-                      { scaleKernel<<<(COUNT + 255) / 256, 256, 0, stream.Get()>>>(values.Data(), COUNT, 2.0f); });
+        graph.Capture(stream.Get(), [&] { scaleKernel<<<(COUNT + 255) / 256, 256, 0, stream.Get()>>>(values.Data(), COUNT, 2.0f); });
 
         for(int i = 0; i < 3; ++i) graph.Launch(stream.Get());
 

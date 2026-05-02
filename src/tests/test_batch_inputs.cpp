@@ -162,8 +162,7 @@ namespace
 
         const auto first = validation.NextEpoch();
         const auto second = validation.NextEpoch();
-        checker.Expect(first.size() == second.size() && std::equal(first.begin(), first.end(), second.begin(), [](auto a, auto b)
-                                                                   { return a.Diff == b.Diff && a.Start == b.Start; }),
+        checker.Expect(first.size() == second.size() && std::equal(first.begin(), first.end(), second.begin(), [](auto a, auto b) { return a.Diff == b.Diff && a.Start == b.Start; }),
                        "validation windows are identical every epoch");
         checker.Expect(train.PositiveWeight() > 1.0 && train.PositiveWeight() <= config::POS_WEIGHT_MAX, "positive weight in range");
     }
@@ -171,14 +170,16 @@ namespace
 
 int main()
 {
-    if(!tests::ReferenceDataAvailable())
+    const std::optional<std::filesystem::path> fixture = tests::PackForTests();
+
+    if(!fixture)
     {
-        std::cout << "batch inputs: reference data not found, skipped\n";
+        std::cout << "batch inputs: no pack available, skipped\n";
         return tests::SKIPPED;
     }
 
     tests::Checker checker;
-    const std::filesystem::path directory = tests::FixturePack(40);
+    const std::filesystem::path directory = *fixture;
     const auto start = std::chrono::steady_clock::now();
     const pack::PackReader pack(directory);
     const data::DeviceDataset dataset(pack, directory, data::Residency::Automatic, 1u << 30);

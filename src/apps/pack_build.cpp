@@ -68,8 +68,7 @@ int main(int argc, char** argv)
 
     try
     {
-        const auto progress = [](size_t done, size_t total, const std::string& stage)
-        {
+        const auto progress = [](size_t done, size_t total, const std::string& stage) {
             std::cout << std::format("\r[{}] {}/{}", stage, done, total) << std::flush;
         };
         printReport(osubilstm::pack::BuildPack(options, progress));
