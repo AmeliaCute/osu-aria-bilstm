@@ -8,6 +8,9 @@ namespace osubilstm::kernels
 {
     namespace
     {
+        constexpr double LOW_BAND_HZ = 200.0;
+        constexpr double HIGH_BAND_HZ = 5000.0;
+
         double hzToMel(double hz)
         {
             return 2595.0 * std::log10(1.0 + hz / 700.0);
@@ -43,6 +46,10 @@ namespace osubilstm::kernels
         {
             const double hz = melToHz(melLow + (melHigh - melLow) * i / (config::N_MELS + 1));
             tables.MelEdges[i] = static_cast<int>(std::floor((config::FFT_SIZE + 1) * hz / config::SAMPLE_RATE));
+            const int band = i - 1;
+
+            if(band >= 0 && band < config::N_MELS && hz < LOW_BAND_HZ) tables.LowBands = band + 1;
+            if(band >= 0 && band < config::N_MELS && hz >= HIGH_BAND_HZ && tables.HighStart == 0) tables.HighStart = band;
         }
 
         return tables;

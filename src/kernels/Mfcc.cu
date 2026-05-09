@@ -46,7 +46,7 @@ namespace osubilstm::kernels
             return energy;
         }
 
-        __global__ void melCepstrum(const cufftDoubleComplex* spectrum, const int* melEdges, const double* dct, float* output, int frameCount)
+        __global__ void melCepstrum(const cufftDoubleComplex* spectrum, const int* melEdges, const double* dct, float* output, float* logMelRows, int frameCount)
         {
             __shared__ double logMel[config::N_MELS];
             const int frame = blockIdx.x;
@@ -56,6 +56,7 @@ namespace osubilstm::kernels
             const cufftDoubleComplex* bins = spectrum + static_cast<size_t>(frame) * config::FFT_BINS;
             const int mel = threadIdx.x;
             logMel[mel] = log(melEnergy(bins, melEdges[mel], melEdges[mel + 1], melEdges[mel + 2]) + config::MEL_EPS);
+            logMelRows[static_cast<size_t>(frame + 1) * config::N_MELS + mel] = static_cast<float>(logMel[mel]);
             __syncthreads();
 
             if(mel >= config::N_MFCC) return;
@@ -66,9 +67,48 @@ namespace osubilstm::kernels
 
             output[static_cast<size_t>(frame) * config::N_MFCC + mel] = static_cast<float>(sum);
         }
+
+        __device__ float blockSum(float value, float* scratch)
+        {
+            for(int offset = 16; offset > 0; offset >>= 1) value += __shfl_xor_sync(0xFFFFFFFFu, value, offset);
+
+            if((threadIdx.x & 31) == 0) scratch[threadIdx.x >> 5] = value;
+
+            __syncthreads();
+            float total = 0.0f;
+
+            for(int warp = 0; warp < MEL_THREADS / 32; ++warp) total += scratch[warp];
+
+            __syncthreads();
+            return total;
+        }
+
+        __global__ void spectralFeatures(const float* logMelRows, SpectralFrame* output, int frameCount, int firstFrame, int lowBands, int highStart)
+        {
+            __shared__ float scratch[MEL_THREADS / 32];
+            const int frame = blockIdx.x;
+
+            if(frame >= frameCount) return;
+
+            const int band = threadIdx.x;
+            const float current = logMelRows[static_cast<size_t>(frame + 1) * config::N_MELS + band];
+            const float previous = firstFrame + frame == 0 ? current : logMelRows[static_cast<size_t>(frame) * config::N_MELS + band];
+            const float rise = fmaxf(current - previous, 0.0f);
+            const float power = expf(current);
+            const float energy = blockSum(current, scratch);
+            const float flux = blockSum(rise, scratch);
+            const float low = blockSum(band < lowBands ? rise : 0.0f, scratch);
+            const float high = blockSum(band >= highStart ? rise : 0.0f, scratch);
+            const float weighted = blockSum(power * band, scratch);
+            const float total = blockSum(power, scratch);
+
+            if(band != 0) return;
+
+            output[frame] = {energy / config::N_MELS, flux / config::N_MELS, low / static_cast<float>(lowBands), high / static_cast<float>(config::N_MELS - highStart), total > 0.0f ? weighted / total / config::N_MELS : 0.0f};
+        }
     }
 
-    MfccEngine::MfccEngine(int framesPerChunk) : chunkFrames(framesPerChunk), window(config::FFT_SIZE), dct(config::N_MFCC * config::N_MELS), melEdges(config::N_MELS + 2), frames(static_cast<size_t>(framesPerChunk) * config::FFT_SIZE), spectrum(static_cast<size_t>(framesPerChunk) * config::FFT_BINS), coefficients(static_cast<size_t>(framesPerChunk) * config::N_MFCC)
+    MfccEngine::MfccEngine(int framesPerChunk) : chunkFrames(framesPerChunk), window(config::FFT_SIZE), dct(config::N_MFCC * config::N_MELS), melEdges(config::N_MELS + 2), frames(static_cast<size_t>(framesPerChunk) * config::FFT_SIZE), spectrum(static_cast<size_t>(framesPerChunk) * config::FFT_BINS), coefficients(static_cast<size_t>(framesPerChunk) * config::N_MFCC), logMel(static_cast<size_t>(framesPerChunk + 1) * config::N_MELS), spectral(static_cast<size_t>(framesPerChunk))
     {
         int size = config::FFT_SIZE;
         gpu::ThrowIfFailed(cufftPlanMany(&plan, 1, &size, nullptr, 1, config::FFT_SIZE, nullptr, 1, config::FFT_BINS, CUFFT_D2Z, framesPerChunk), "cufftPlanMany");
@@ -92,12 +132,16 @@ namespace osubilstm::kernels
         gpu::ThrowIfFailed(cudaMemcpy(window.Data(), tables.Window.data(), window.Bytes(), cudaMemcpyHostToDevice), "upload window");
         gpu::ThrowIfFailed(cudaMemcpy(dct.Data(), tables.Dct.data(), dct.Bytes(), cudaMemcpyHostToDevice), "upload dct");
         gpu::ThrowIfFailed(cudaMemcpy(melEdges.Data(), tables.MelEdges.data(), melEdges.Bytes(), cudaMemcpyHostToDevice), "upload mel edges");
+        lowBands = tables.LowBands;
+        highStart = tables.HighStart;
     }
 
-    std::vector<float> MfccEngine::Compute(const std::vector<float>& samples)
+    AudioFeatures MfccEngine::Compute(const std::vector<float>& samples)
     {
         const int totalFrames = FrameCount(samples.size());
-        std::vector<float> output(static_cast<size_t>(totalFrames) * config::N_MFCC);
+        AudioFeatures output;
+        output.Mfcc.resize(static_cast<size_t>(totalFrames) * config::N_MFCC);
+        output.Spectral.resize(static_cast<size_t>(totalFrames));
 
         if(totalFrames == 0) return output;
 
@@ -110,9 +154,12 @@ namespace osubilstm::kernels
             const int count = std::min(chunkFrames, totalFrames - first);
             buildFrames<<<count, 256, 0, stream.Get()>>>(deviceSamples.Data(), static_cast<long long>(samples.size()), window.Data(), frames.Data(), first, count);
             gpu::ThrowIfFailed(cufftExecD2Z(plan, frames.Data(), spectrum.Data()), "cufftExecD2Z");
-            melCepstrum<<<count, MEL_THREADS, 0, stream.Get()>>>(spectrum.Data(), melEdges.Data(), dct.Data(), coefficients.Data(), count);
+            melCepstrum<<<count, MEL_THREADS, 0, stream.Get()>>>(spectrum.Data(), melEdges.Data(), dct.Data(), coefficients.Data(), logMel.Data(), count);
+            spectralFeatures<<<count, MEL_THREADS, 0, stream.Get()>>>(logMel.Data(), spectral.Data(), count, first, lowBands, highStart);
             gpu::ThrowIfLaunchFailed("melCepstrum");
-            gpu::ThrowIfFailed(cudaMemcpyAsync(output.data() + static_cast<size_t>(first) * config::N_MFCC, coefficients.Data(), static_cast<size_t>(count) * config::N_MFCC * sizeof(float), cudaMemcpyDeviceToHost, stream.Get()), "download mfcc");
+            gpu::ThrowIfFailed(cudaMemcpyAsync(output.Mfcc.data() + static_cast<size_t>(first) * config::N_MFCC, coefficients.Data(), static_cast<size_t>(count) * config::N_MFCC * sizeof(float), cudaMemcpyDeviceToHost, stream.Get()), "download mfcc");
+            gpu::ThrowIfFailed(cudaMemcpyAsync(output.Spectral.data() + first, spectral.Data(), static_cast<size_t>(count) * sizeof(SpectralFrame), cudaMemcpyDeviceToHost, stream.Get()), "download spectral features");
+            gpu::ThrowIfFailed(cudaMemcpyAsync(logMel.Data(), logMel.Data() + static_cast<size_t>(count) * config::N_MELS, config::N_MELS * sizeof(float), cudaMemcpyDeviceToDevice, stream.Get()), "carry last mel frame");
         }
 
         stream.Synchronize();
