@@ -62,6 +62,7 @@ namespace osubilstm::kernels
             if(uniformAt(seed, 3) < augment.MirrorProbability) flags |= WINDOW_FLIP_Y;
             if(actual > 1 && uniformAt(seed, 4) < augment.JitterProbability) flags |= WINDOW_JITTER;
             if(uniformAt(seed, 5) < augment.DraftProbability) flags |= WINDOW_DRAFT | WINDOW_CONTEXT;
+            if(uniformAt(seed, 10) < augment.StarHiddenProbability) flags |= WINDOW_STAR_HIDDEN;
 
             return flags;
         }
@@ -259,10 +260,44 @@ namespace osubilstm::kernels
         }
 
         template <typename Out>
+        __device__ void finishColumn(const WindowState& state, const BatchLayout& layout, int frame, float* values, Out* column)
+        {
+            if(state.Flags & WINDOW_NOISE)
+            {
+                for(int k = 0; k < config::N_MFCC; ++k) values[k] += config::NOISE_SIGMA * gaussianAt(state.Seed, static_cast<uint64_t>(frame) * config::N_MFCC + k);
+            }
+
+            for(int row = 0; row < layout.InputRows; ++row) column[row] = static_cast<Out>(values[row]);
+            for(int row = layout.InputRows; row < layout.InputStride; ++row) column[row] = static_cast<Out>(0.0f);
+        }
+
+        __device__ void musicRows(const DatasetView& data, const WindowState& state, int songFrame, float* music)
+        {
+            if(!data.Music) return;
+
+            const pack::MusicFrame frame = data.Music[state.SetFirstFrame + static_cast<uint64_t>(songFrame)];
+            music[0] = static_cast<float>(frame.RelativeEnergy) / static_cast<float>(4.0 * pack::RELATIVE_ENERGY_SCALE);
+            music[1] = frame.Onset / 255.0f;
+            music[2] = frame.LowOnset / 255.0f;
+            music[3] = frame.HighOnset / 255.0f;
+            music[4] = frame.Brightness / 255.0f;
+            music[5] = frame.Novelty / 255.0f;
+            music[6] = frame.RepeatLag / 255.0f;
+            music[7] = frame.RepeatConfidence / 255.0f;
+        }
+
+        __device__ void starRows(const pack::DiffRecord& diff, const WindowState& state, float* star)
+        {
+            if(diff.StarRating <= 0.0f || (state.Flags & WINDOW_STAR_HIDDEN)) return;
+
+            star[0] = static_cast<float>(ClampUnit(diff.StarRating / config::STAR_SCALE));
+            star[1] = 1.0f;
+        }
+
+        template <typename Out>
         __device__ void writeColumn(const DatasetView& data, const WindowState& state, const BatchLayout& layout, const PhaseTrack* track, int frame, Out* column)
         {
             float values[config::FULL_INPUT_SIZE] = {};
-            const bool noise = (state.Flags & WINDOW_NOISE) != 0;
 
             if(frame < state.Actual)
             {
@@ -281,16 +316,14 @@ namespace osubilstm::kernels
 
                 for(int k = 0; k < config::N_STYLE; ++k) values[config::STYLE_ROW + k] = diff.Style[k];
 
-                if(layout.InputRows > config::RHYTHM_INPUT_SIZE) draftRows(data, state, frame, values[config::BPM_ROW], values + config::DRAFT_ROW);
+                if(layout.InputRows <= config::RHYTHM_INPUT_SIZE) return finishColumn(state, layout, frame, values, column);
+
+                musicRows(data, state, songFrame, values + config::MUSIC_ROW);
+                starRows(diff, state, values + config::STAR_ROW);
+                draftRows(data, state, frame, values[config::BPM_ROW], values + config::DRAFT_ROW);
             }
 
-            if(noise)
-            {
-                for(int k = 0; k < config::N_MFCC; ++k) values[k] += config::NOISE_SIGMA * gaussianAt(state.Seed, static_cast<uint64_t>(frame) * config::N_MFCC + k);
-            }
-
-            for(int row = 0; row < layout.InputRows; ++row) column[row] = static_cast<Out>(values[row]);
-            for(int row = layout.InputRows; row < layout.InputStride; ++row) column[row] = static_cast<Out>(0.0f);
+            finishColumn(state, layout, frame, values, column);
         }
 
         template <typename Out>
@@ -350,6 +383,69 @@ namespace osubilstm::kernels
             target.ShapeClass = static_cast<uint8_t>(NearestShapeClass(code.Shape, shapePrototypes));
         }
 
+        __device__ void soundTargets(const DatasetView& data, uint32_t eventIndex, FrameTarget& target)
+        {
+            if(!data.Sounds) return;
+
+            const pack::NoteSound sound = data.Sounds[eventIndex];
+            target.VolumeClass = static_cast<uint8_t>(min(static_cast<int>(sound.Volume + 5) / 10, pack::VOLUME_CLASSES - 1));
+            target.SampleIndexClass = static_cast<uint8_t>(min(static_cast<int>(sound.SampleIndex), pack::SAMPLE_INDEX_CLASSES - 1));
+            target.BodyAdditions = sound.BodyAdditions;
+            target.EdgeAdditions = sound.EdgeAdditions;
+        }
+
+        __device__ bool nearPhaseZero(double phase, double period)
+        {
+            return fmin(phase, 1.0 - phase) * period < config::FRAME_DT_MS / 2.0;
+        }
+
+        __device__ uint8_t tempoClass(double beatLength)
+        {
+            const double bpm = 60000.0 / beatLength;
+            const double position = log2(bpm / config::TEMPO_MIN_BPM) / log2(config::TEMPO_MAX_BPM / config::TEMPO_MIN_BPM);
+            return static_cast<uint8_t>(llround(ClampUnit(position) * (config::N_TEMPO_CLASSES - 1)));
+        }
+
+        __device__ uint8_t localDensity(const DatasetView& data, const pack::DiffRecord& diff, int songFrame, double beatLength)
+        {
+            const double half = config::DENSITY_HALF_WINDOW_BEATS * beatLength / config::FRAME_DT_MS;
+            const pack::NoteEvent* events = data.Events + diff.FirstEvent;
+            const int count = static_cast<int>(diff.EventCount);
+            const int first = lowerBoundFrame(events, count, static_cast<uint32_t>(max(0, static_cast<int>(ceil(songFrame - half)))));
+            const int last = lowerBoundFrame(events, count, static_cast<uint32_t>(floor(songFrame + half)) + 1u);
+            const double density = (last - first) / (2.0 * config::DENSITY_HALF_WINDOW_BEATS);
+            return static_cast<uint8_t>(llround(fmin(density * config::DENSITY_QUANT, 255.0)));
+        }
+
+        __global__ void frameTargets(DatasetView data, const WindowState* states, BatchLayout layout, FrameTarget* targets)
+        {
+            const int index = blockIdx.x * blockDim.x + threadIdx.x;
+
+            if(index >= layout.Batch * layout.Window) return;
+
+            const int window = index / layout.Window;
+            const int frame = index % layout.Window;
+            const WindowState state = states[window];
+
+            if(frame >= state.Actual) return;
+
+            const pack::DiffRecord& diff = data.Diffs[state.Diff];
+            const int songFrame = static_cast<int>(state.Start) + frame;
+            const double timeMs = FrameTimeMs(songFrame);
+            const TimingState timing = TimingStateAt(data.Timing + diff.FirstTiming, static_cast<int>(diff.TimingCount), timeMs);
+            FrameTarget& target = targets[index];
+            target.DensityQ = localDensity(data, diff, songFrame, timing.BeatLength);
+            target.FrameFlags = timing.Kiai ? FRAME_KIAI : 0;
+
+            if(!timing.Timed) return;
+
+            target.FrameFlags |= FRAME_TIMED;
+            target.TempoClass = tempoClass(timing.BeatLength);
+
+            if(nearPhaseZero(BeatPhase(timing, timeMs), timing.BeatLength)) target.FrameFlags |= FRAME_BEAT;
+            if(nearPhaseZero(MeasurePhase(timing, timeMs), timing.BeatLength * timing.Meter)) target.FrameFlags |= FRAME_DOWNBEAT;
+        }
+
         __global__ void scatterTargets(DatasetView data, const WindowState* states, BatchLayout layout, FrameTarget* targets)
         {
             const int window = blockIdx.x;
@@ -375,6 +471,7 @@ namespace osubilstm::kernels
                 target.Sound = static_cast<uint8_t>(pack::Additions(event.Sound) | ((event.Flags & pack::FLAG_NEW_COMBO) ? SOUND_NEW_COMBO : 0) | SOUND_HAS_HITSOUND);
                 target.NormalSet = static_cast<uint8_t>(pack::NormalSet(event.Sound));
                 target.AdditionSet = static_cast<uint8_t>(pack::AdditionSet(event.Sound));
+                soundTargets(data, state.FirstEvent + k, target);
 
                 if(note.Type == pack::NOTE_SLIDER) encodeSlider(data, diff, state, context, note, event, target);
 
@@ -458,6 +555,8 @@ namespace osubilstm::kernels
     {
         gpu::ThrowIfFailed(cudaMemsetAsync(targets, 0, static_cast<size_t>(layout.Batch) * layout.Window * sizeof(FrameTarget), stream), "clear targets");
         scatterTargets<<<layout.Batch, TARGET_THREADS, 0, stream>>>(data, states, layout, targets);
+        const int frames = layout.Batch * layout.Window;
+        frameTargets<<<(frames + EXPAND_THREADS - 1) / EXPAND_THREADS, EXPAND_THREADS, 0, stream>>>(data, states, layout, targets);
         gpu::ThrowIfLaunchFailed("scatterTargets");
     }
 

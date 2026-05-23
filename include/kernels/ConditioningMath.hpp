@@ -16,6 +16,7 @@ namespace osubilstm::kernels
         double OffsetMs;
         int Meter;
         bool Kiai;
+        bool Timed;
     };
 
     __host__ __device__ inline double FrameTimeMs(int frame)
@@ -49,7 +50,7 @@ namespace osubilstm::kernels
 
     __host__ __device__ inline TimingState TimingStateAt(const pack::TimingRecord* records, int count, double timeMs)
     {
-        TimingState state{500.0, 0.0, 4, false};
+        TimingState state{500.0, 0.0, 4, false, false};
 
         if(count <= 0) return state;
 
@@ -59,6 +60,7 @@ namespace osubilstm::kernels
 
         if(source < 0) return state;
 
+        state.Timed = true;
         state.BeatLength = fmax(records[source].BeatLength, 1.0);
         state.OffsetMs = records[source].OffsetMs;
         state.Meter = records[source].Meter > 1 ? records[source].Meter : 1;

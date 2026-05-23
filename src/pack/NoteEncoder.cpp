@@ -83,6 +83,68 @@ namespace osubilstm::pack
             return info;
         }
 
+        struct SampleDetails
+        {
+            int Index = 0;
+            int Volume = 0;
+        };
+
+        SampleDetails parseSampleDetails(const std::string& text)
+        {
+            SampleDetails details;
+            size_t start = 0;
+
+            for(int field = 0; field < 4; ++field)
+            {
+                const size_t end = text.find(':', start);
+                const std::string token = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+
+                if(field == 2) details.Index = static_cast<int>(std::strtol(token.c_str(), nullptr, 10));
+                if(field == 3) details.Volume = static_cast<int>(std::strtol(token.c_str(), nullptr, 10));
+                if(end == std::string::npos) break;
+
+                start = end + 1;
+            }
+
+            return details;
+        }
+
+        SampleDetails timingSampleDetails(const osu::Beatmap& map, int timeMs)
+        {
+            SampleDetails details{0, 100};
+
+            for(const osu::TimingPoint& point : map.TimingPoints)
+            {
+                if(point.OffsetMs > timeMs + config::SAMPLE_LENIENCY_MS) break;
+
+                details = {point.SampleIndex, point.Volume};
+            }
+
+            return details;
+        }
+
+        uint8_t additionBits(int hitSound)
+        {
+            return static_cast<uint8_t>((hitSound & OSU_ADDITION_BITS) >> 1);
+        }
+
+        NoteSound noteSound(const osu::Beatmap& map, const osu::HitObject& object)
+        {
+            const SampleDetails own = parseSampleDetails(object.HitSample);
+            const SampleDetails timing = timingSampleDetails(map, object.TimeMs);
+            NoteSound sound{};
+            sound.Volume = static_cast<uint8_t>(std::clamp(own.Volume > 0 ? own.Volume : timing.Volume, 0, 100));
+            sound.SampleIndex = static_cast<uint8_t>(std::clamp(own.Index > 0 ? own.Index : timing.Index, 0, 255));
+
+            if(object.Type != osu::HitType::Slider) return sound;
+
+            sound.BodyAdditions = additionBits(object.HitSound);
+
+            for(size_t edge = 1; edge < object.EdgeSounds.size(); ++edge) sound.EdgeAdditions |= additionBits(object.EdgeSounds[edge]);
+
+            return sound;
+        }
+
         uint8_t soundByte(const HitSoundInfo& info)
         {
             const int normalClass = std::clamp(info.NormalSet, 1, 3) - 1;
@@ -175,6 +237,7 @@ namespace osubilstm::pack
             event.Y = clampShort(object.Y);
             event.Flags = static_cast<uint8_t>((newCombo ? FLAG_NEW_COMBO : 0) | ((object.ComboSkip & 7) << COMBO_SKIP_SHIFT) | FLAG_HAS_HITSOUND);
             event.Sound = soundByte(resolveHitSound(map, object, generalSet));
+            diff.Sounds.back() = noteSound(map, object);
 
             if(object.Type == osu::HitType::Slider && !object.ControlPoints.empty()) assignGeometry(diff, event, sliderGeometry(map, object));
             else if(object.Type == osu::HitType::Spinner && event.GeometrySlot == NO_GEOMETRY) assignGeometry(diff, event, spinnerGeometry(object));
@@ -196,6 +259,7 @@ namespace osubilstm::pack
                     event.Frame = static_cast<uint32_t>(frame);
                     event.GeometrySlot = NO_GEOMETRY;
                     diff.Events.push_back(event);
+                    diff.Sounds.push_back({});
                 }
 
                 mergeObject(map, index, generalSet, diff.Events.back(), diff);

@@ -22,6 +22,12 @@ namespace osubilstm::kernels
     inline constexpr uint32_t WINDOW_DRAFT = 16;
     inline constexpr uint32_t WINDOW_CONTEXT = 32;
     inline constexpr uint32_t WINDOW_EMPTY = 64;
+    inline constexpr uint32_t WINDOW_STAR_HIDDEN = 128;
+
+    inline constexpr uint8_t FRAME_BEAT = 1;
+    inline constexpr uint8_t FRAME_DOWNBEAT = 2;
+    inline constexpr uint8_t FRAME_KIAI = 4;
+    inline constexpr uint8_t FRAME_TIMED = 8;
 
     inline constexpr uint8_t TARGET_NOTE = 1;
     inline constexpr uint8_t TARGET_POSITION_MASK = 2;
@@ -42,6 +48,8 @@ namespace osubilstm::kernels
         const pack::TimingRecord* Timing = nullptr;
         const pack::DiffRecord* Diffs = nullptr;
         const pack::SetRecord* Sets = nullptr;
+        const pack::MusicFrame* Music = nullptr;
+        const pack::NoteSound* Sounds = nullptr;
     };
 
     struct WindowRef
@@ -78,6 +86,7 @@ namespace osubilstm::kernels
         float JitterFrames = static_cast<float>(config::PHASE_JITTER_FRAMES);
         float TempoJitter = static_cast<float>(config::BPM_JITTER);
         float DraftProbability = static_cast<float>(config::PLACEMENT_MODE_PROB);
+        float StarHiddenProbability = static_cast<float>(config::STAR_HIDDEN_PROB);
         uint64_t Seed = 0;
     };
 
@@ -108,12 +117,19 @@ namespace osubilstm::kernels
         uint8_t Sound;
         uint8_t NormalSet;
         uint8_t AdditionSet;
-        uint8_t Reserved[2];
+        uint8_t FrameFlags;
+        uint8_t TempoClass;
         float SliderDuration;
         float Shape[config::N_SHAPE];
+        uint8_t DensityQ;
+        uint8_t VolumeClass;
+        uint8_t SampleIndexClass;
+        uint8_t BodyAdditions;
+        uint8_t EdgeAdditions;
+        uint8_t Spare[3];
     };
 
-    static_assert(sizeof(FrameTarget) == 40);
+    static_assert(sizeof(FrameTarget) == 48);
 
     void InitializeShapePrototypes();
     void LaunchWindowSetup(const DatasetView& data, const StepSource& source, const BatchLayout& layout, const AugmentSettings& augment, WindowState* states, cudaStream_t stream);

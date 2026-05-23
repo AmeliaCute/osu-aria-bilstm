@@ -34,9 +34,20 @@ namespace osubilstm::config
     inline constexpr int N_STYLE = 4;
     inline constexpr int STYLE_ROW = STORED_INPUT_SIZE + N_GLOBAL;
     inline constexpr int RHYTHM_INPUT_SIZE = STYLE_ROW + N_STYLE;
+    inline constexpr int N_MUSIC = 8;
+    inline constexpr int MUSIC_ROW = RHYTHM_INPUT_SIZE;
+    inline constexpr int N_STAR = 2;
+    inline constexpr int STAR_ROW = MUSIC_ROW + N_MUSIC;
     inline constexpr int N_DRAFT = 16;
-    inline constexpr int DRAFT_ROW = RHYTHM_INPUT_SIZE;
+    inline constexpr int DRAFT_ROW = STAR_ROW + N_STAR;
     inline constexpr int FULL_INPUT_SIZE = DRAFT_ROW + N_DRAFT;
+    inline constexpr double STAR_SCALE = 10.0;
+    inline constexpr double STAR_HIDDEN_PROB = 0.15;
+    inline constexpr int N_TEMPO_CLASSES = 48;
+    inline constexpr double TEMPO_MIN_BPM = 60.0;
+    inline constexpr double TEMPO_MAX_BPM = 300.0;
+    inline constexpr double DENSITY_HALF_WINDOW_BEATS = 2.0;
+    inline constexpr double DENSITY_QUANT = 32.0;
     inline constexpr int INPUT_ALIGNMENT = 8;
 
     inline constexpr int STYLE_SLIDERS = 0;

@@ -12,6 +12,7 @@ namespace osubilstm::pack
     {
         DiffRecord Record{};
         std::vector<NoteEvent> Events;
+        std::vector<NoteSound> Sounds;
         std::vector<SliderGeometry> Geometry;
         std::vector<TimingRecord> Timing;
         std::string Creator;
