@@ -32,6 +32,9 @@ namespace osubilstm::data
         kernels::DatasetView view;
         gpu::DeviceBuffer<int8_t> mfcc;
         gpu::PinnedBuffer<int8_t> hostMfcc;
+        gpu::DeviceBuffer<pack::MusicFrame> music;
+        gpu::PinnedBuffer<pack::MusicFrame> hostMusic;
+        gpu::DeviceBuffer<pack::NoteSound> sounds;
         gpu::DeviceBuffer<pack::NoteEvent> events;
         gpu::DeviceBuffer<pack::SliderGeometry> geometry;
         gpu::DeviceBuffer<pack::TimingRecord> timing;
@@ -41,7 +44,6 @@ namespace osubilstm::data
         size_t deviceBytes = 0;
         double uploadSeconds = 0.0;
 
-        void uploadMfccToDevice(const pack::PackReader& pack, const std::filesystem::path& packPath);
-        void loadMfccToPinned(const pack::PackReader& pack, const std::filesystem::path& packPath);
+        void uploadToDevice(const std::filesystem::path& packPath, uint64_t offset, uint64_t bytes, void* target);
     };
 }

@@ -83,7 +83,7 @@ namespace osubilstm::pack
         available.notify_one();
     }
 
-    std::vector<float> MfccEnginePool::Compute(const std::vector<float>& samples)
+    kernels::AudioFeatures MfccEnginePool::Compute(const std::vector<float>& samples)
     {
         struct Lease
         {
@@ -120,7 +120,9 @@ namespace osubilstm::pack
 
         const std::vector<float> samples = audio::DecodeMono(archive.Read(*audio), audio->Name, config::SAMPLE_RATE);
         set.FrameCount = kernels::MfccEngine::FrameCount(samples.size());
-        set.Mfcc = pool.Compute(samples);
+        kernels::AudioFeatures features = pool.Compute(samples);
+        set.Mfcc = std::move(features.Mfcc);
+        set.Spectral = std::move(features.Spectral);
         return set;
     }
 }

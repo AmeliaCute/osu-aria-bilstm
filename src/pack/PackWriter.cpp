@@ -23,6 +23,27 @@ namespace osubilstm::pack
         {
             throw std::system_error(errno, std::generic_category(), what);
         }
+
+        std::filesystem::path musicPath(const std::filesystem::path& directory)
+        {
+            return directory / "dataset.music.tmp";
+        }
+
+        void writeDescriptor(int file, const void* data, size_t bytes)
+        {
+            const auto* cursor = static_cast<const char*>(data);
+
+            while(bytes > 0)
+            {
+                const ssize_t written = ::write(file, cursor, bytes);
+
+                if(written < 0 && errno == EINTR) continue;
+                if(written < 0) throwErrno("write");
+
+                cursor += written;
+                bytes -= static_cast<size_t>(written);
+            }
+        }
     }
 
     std::filesystem::path PackWriter::PackPath(const std::filesystem::path& directory)
@@ -42,6 +63,10 @@ namespace osubilstm::pack
 
         if(packFile < 0) throwErrno("open pack");
 
+        musicFile = ::open(musicPath(directory).c_str(), O_CREAT | O_TRUNC | O_RDWR, 0644);
+
+        if(musicFile < 0) throwErrno("open music");
+
         std::ranges::copy(statistics.Mean, index.Mean);
         std::ranges::copy(statistics.StdDev, index.StdDev);
         const std::vector<char> header(SECTION_ALIGNMENT, 0);
@@ -52,6 +77,46 @@ namespace osubilstm::pack
     PackWriter::~PackWriter()
     {
         if(packFile >= 0) ::close(packFile);
+        if(musicFile >= 0) ::close(musicFile);
+    }
+
+    void PackWriter::appendMusic(const EncodedSet& set)
+    {
+        if(set.Music.size() == set.FrameCount)
+        {
+            writeDescriptor(musicFile, set.Music.data(), set.Music.size() * sizeof(MusicFrame));
+            return;
+        }
+
+        const std::vector<MusicFrame> silence(set.FrameCount, MusicFrame{});
+        writeDescriptor(musicFile, silence.data(), silence.size() * sizeof(MusicFrame));
+    }
+
+    uint64_t PackWriter::copyMusicSection()
+    {
+        constexpr size_t CHUNK = 16u << 20;
+        const uint64_t offset = AlignSection(writtenBytes);
+        const std::vector<char> padding(offset - writtenBytes, 0);
+        writeAll(padding.data(), padding.size());
+        std::vector<char> buffer(CHUNK);
+        off_t position = 0;
+
+        while(true)
+        {
+            const ssize_t count = ::pread(musicFile, buffer.data(), CHUNK, position);
+
+            if(count < 0 && errno == EINTR) continue;
+            if(count < 0) throwErrno("read music");
+            if(count == 0) break;
+
+            writeAll(buffer.data(), static_cast<size_t>(count));
+            position += count;
+        }
+
+        ::close(musicFile);
+        musicFile = -1;
+        std::filesystem::remove(musicPath(directory));
+        return offset;
     }
 
     void PackWriter::writeAll(const void* data, size_t bytes)
@@ -102,6 +167,10 @@ namespace osubilstm::pack
         record.Version = addString(diff.Version);
         diffs.push_back(record);
         events.insert(events.end(), diff.Events.begin(), diff.Events.end());
+
+        if(diff.Sounds.size() == diff.Events.size()) sounds.insert(sounds.end(), diff.Sounds.begin(), diff.Sounds.end());
+        else sounds.resize(events.size(), NoteSound{});
+
         geometry.insert(geometry.end(), diff.Geometry.begin(), diff.Geometry.end());
         timing.insert(timing.end(), diff.Timing.begin(), diff.Timing.end());
     }
@@ -121,6 +190,7 @@ namespace osubilstm::pack
         for(const EncodedDiff& diff : set.Diffs) appendDiff(diff, setIndex);
 
         writeAll(set.Mfcc.data(), set.Mfcc.size());
+        appendMusic(set);
         index.TotalFrames += set.FrameCount;
     }
 
@@ -151,6 +221,10 @@ namespace osubilstm::pack
         header.GeometryOffset = writeSection(geometry.data(), header.GeometryBytes);
         header.TimingBytes = timing.size() * sizeof(TimingRecord);
         header.TimingOffset = writeSection(timing.data(), header.TimingBytes);
+        header.SoundsBytes = sounds.size() * sizeof(NoteSound);
+        header.SoundsOffset = writeSection(sounds.data(), header.SoundsBytes);
+        header.MusicBytes = index.TotalFrames * sizeof(MusicFrame);
+        header.MusicOffset = copyMusicSection();
 
         if(::pwrite(packFile, &header, sizeof(header), 0) != static_cast<ssize_t>(sizeof(header))) throwErrno("write pack header");
         if(::fsync(packFile) != 0) throwErrno("fsync pack");

@@ -1,3 +1,4 @@
+#include <pack/MusicFeatures.hpp>
 #include <pack/PackBuilder.hpp>
 #include <pack/PackReader.hpp>
 
@@ -94,6 +95,7 @@ namespace osubilstm::pack
             set.FrameCount = static_cast<uint32_t>(loaded.FrameCount);
             set.Mfcc.resize(loaded.Mfcc.size());
             Quantize(loaded.Mfcc, statistics, set.Mfcc, tally);
+            set.Music = ComputeMusicFrames(loaded.Spectral, loaded.Mfcc, statistics);
 
             for(const LoadedMap& map : loaded.Maps)
             {
@@ -127,6 +129,8 @@ namespace osubilstm::pack
             set.FrameCount = record.FrameCount;
             const std::span<const int8_t> codes = pack.SetMfcc(record);
             set.Mfcc.assign(codes.begin(), codes.end());
+            const std::span<const MusicFrame> music = pack.SetMusic(record);
+            set.Music.assign(music.begin(), music.end());
 
             for(uint32_t d = record.FirstDiff; d < record.FirstDiff + record.DiffCount; ++d)
             {
@@ -139,6 +143,13 @@ namespace osubilstm::pack
                 const auto geometry = pack.Geometry().subspan(source.FirstGeometry, source.GeometryCount);
                 const auto timing = pack.Timing().subspan(source.FirstTiming, source.TimingCount);
                 diff.Events.assign(events.begin(), events.end());
+
+                if(!pack.Sounds().empty())
+                {
+                    const auto sounds = pack.Sounds().subspan(source.FirstEvent, source.EventCount);
+                    diff.Sounds.assign(sounds.begin(), sounds.end());
+                }
+
                 diff.Geometry.assign(geometry.begin(), geometry.end());
                 diff.Timing.assign(timing.begin(), timing.end());
                 set.Diffs.push_back(std::move(diff));

@@ -31,6 +31,9 @@ namespace osubilstm::pack
         std::span<const NoteEvent> Events() const;
         std::span<const SliderGeometry> Geometry() const;
         std::span<const TimingRecord> Timing() const;
+        std::span<const MusicFrame> Music() const;
+        std::span<const NoteSound> Sounds() const;
+        std::span<const MusicFrame> SetMusic(const SetRecord& set) const;
         std::span<const int8_t> SetMfcc(const SetRecord& set) const;
         std::string_view String(uint32_t offset) const;
         MfccStatistics Statistics() const;

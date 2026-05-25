@@ -9,7 +9,8 @@ namespace osubilstm::pack
 {
     inline constexpr uint64_t PACK_MAGIC = 0x314B4341504C424FULL;
     inline constexpr uint64_t INDEX_MAGIC = 0x3158444E494C424FULL;
-    inline constexpr uint32_t FORMAT_VERSION = 1;
+    inline constexpr uint32_t FORMAT_VERSION = 2;
+    inline constexpr uint32_t OLDEST_FORMAT_VERSION = 1;
     inline constexpr uint64_t SECTION_ALIGNMENT = 4096;
 
     struct PackHeader
@@ -26,6 +27,10 @@ namespace osubilstm::pack
         uint64_t TimingOffset = 0;
         uint64_t TimingBytes = 0;
         uint64_t TotalFrames = 0;
+        uint64_t MusicOffset = 0;
+        uint64_t MusicBytes = 0;
+        uint64_t SoundsOffset = 0;
+        uint64_t SoundsBytes = 0;
     };
 
     struct IndexHeader

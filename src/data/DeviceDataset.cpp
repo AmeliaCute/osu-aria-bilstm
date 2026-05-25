@@ -37,57 +37,69 @@ namespace osubilstm::data
     {
         const auto start = std::chrono::steady_clock::now();
         const std::filesystem::path packPath = pack::PackWriter::PackPath(directory);
+        const pack::PackHeader& header = pack.Header();
         events = upload(pack.Events(), deviceBytes);
         geometry = upload(pack.Geometry(), deviceBytes);
         timing = upload(pack.Timing(), deviceBytes);
         diffs = upload(pack.Diffs(), deviceBytes);
         sets = upload(pack.Sets(), deviceBytes);
-        onDevice = residency == Residency::Device || (residency == Residency::Automatic && fitsOnDevice(pack.Header().MfccBytes, reservedBytes));
+        sounds = upload(pack.Sounds(), deviceBytes);
+        onDevice = residency == Residency::Device || (residency == Residency::Automatic && fitsOnDevice(header.MfccBytes + header.MusicBytes, reservedBytes));
 
-        if(onDevice) uploadMfccToDevice(pack, packPath);
-        else loadMfccToPinned(pack, packPath);
+        if(onDevice)
+        {
+            mfcc = gpu::DeviceBuffer<int8_t>(header.MfccBytes);
+            music = gpu::DeviceBuffer<pack::MusicFrame>(header.MusicBytes / sizeof(pack::MusicFrame));
+            uploadToDevice(packPath, header.MfccOffset, header.MfccBytes, mfcc.Data());
+            uploadToDevice(packPath, header.MusicOffset, header.MusicBytes, music.Data());
+            deviceBytes += mfcc.Bytes() + music.Bytes();
+        }
+        else
+        {
+            UringReader reader(packPath);
+            hostMfcc = gpu::PinnedBuffer<int8_t>(header.MfccBytes, true);
+            hostMusic = gpu::PinnedBuffer<pack::MusicFrame>(header.MusicBytes / sizeof(pack::MusicFrame), true);
+            reader.Read(header.MfccOffset, header.MfccBytes, hostMfcc.Data());
+
+            if(header.MusicBytes > 0) reader.Read(header.MusicOffset, header.MusicBytes, hostMusic.Data());
+        }
 
         view.Events = events.Data();
         view.Geometry = geometry.Data();
         view.Timing = timing.Data();
         view.Diffs = diffs.Data();
         view.Sets = sets.Data();
+        view.Sounds = pack.Sounds().empty() ? nullptr : sounds.Data();
         view.Mfcc = onDevice ? mfcc.Data() : hostMfcc.DeviceView();
+        view.Music = header.MusicBytes == 0 ? nullptr : (onDevice ? music.Data() : hostMusic.DeviceView());
         uploadSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     }
 
-    void DeviceDataset::uploadMfccToDevice(const pack::PackReader& pack, const std::filesystem::path& packPath)
+    void DeviceDataset::uploadToDevice(const std::filesystem::path& packPath, uint64_t offset, uint64_t bytes, void* target)
     {
-        const size_t bytes = pack.Header().MfccBytes;
-        mfcc = gpu::DeviceBuffer<int8_t>(bytes);
-        deviceBytes += bytes;
+        if(bytes == 0) return;
+
         UringReader reader(packPath);
         gpu::Stream stream;
         std::array<gpu::PinnedBuffer<int8_t>, 2> staging{gpu::PinnedBuffer<int8_t>(STAGING_BYTES), gpu::PinnedBuffer<int8_t>(STAGING_BYTES)};
         std::array<gpu::Event, 2> copied{gpu::Event(), gpu::Event()};
         std::array<bool, 2> pending{false, false};
+        auto* destination = static_cast<unsigned char*>(target);
         int slot = 0;
 
-        for(size_t offset = 0; offset < bytes; offset += STAGING_BYTES)
+        for(uint64_t position = 0; position < bytes; position += STAGING_BYTES)
         {
-            const size_t chunk = std::min(STAGING_BYTES, bytes - offset);
+            const size_t chunk = static_cast<size_t>(std::min<uint64_t>(STAGING_BYTES, bytes - position));
 
             if(pending[slot]) copied[slot].Synchronize();
 
-            reader.Read(pack.Header().MfccOffset + offset, chunk, staging[slot].Data());
-            gpu::ThrowIfFailed(cudaMemcpyAsync(mfcc.Data() + offset, staging[slot].Data(), chunk, cudaMemcpyHostToDevice, stream.Get()), "upload mfcc chunk");
+            reader.Read(offset + position, chunk, staging[slot].Data());
+            gpu::ThrowIfFailed(cudaMemcpyAsync(destination + position, staging[slot].Data(), chunk, cudaMemcpyHostToDevice, stream.Get()), "upload pack chunk");
             copied[slot].Record(stream.Get());
             pending[slot] = true;
             slot ^= 1;
         }
 
         stream.Synchronize();
-    }
-
-    void DeviceDataset::loadMfccToPinned(const pack::PackReader& pack, const std::filesystem::path& packPath)
-    {
-        hostMfcc = gpu::PinnedBuffer<int8_t>(pack.Header().MfccBytes, true);
-        UringReader reader(packPath);
-        reader.Read(pack.Header().MfccOffset, pack.Header().MfccBytes, hostMfcc.Data());
     }
 }

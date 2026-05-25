@@ -16,6 +16,7 @@ namespace osubilstm::pack
         std::string Name;
         uint32_t FrameCount = 0;
         std::vector<int8_t> Mfcc;
+        std::vector<MusicFrame> Music;
         std::vector<EncodedDiff> Diffs;
     };
 
@@ -44,11 +45,13 @@ namespace osubilstm::pack
         private:
         std::filesystem::path directory;
         int packFile = -1;
+        int musicFile = -1;
         uint64_t writtenBytes = 0;
         IndexHeader index;
         std::vector<SetRecord> sets;
         std::vector<DiffRecord> diffs;
         std::vector<NoteEvent> events;
+        std::vector<NoteSound> sounds;
         std::vector<SliderGeometry> geometry;
         std::vector<TimingRecord> timing;
         std::vector<char> strings;
@@ -56,6 +59,8 @@ namespace osubilstm::pack
         uint32_t addString(const std::string& text);
         void appendDiff(const EncodedDiff& diff, uint32_t setIndex);
         void writeAll(const void* data, size_t bytes);
+        void appendMusic(const EncodedSet& set);
+        uint64_t copyMusicSection();
         uint64_t writeSection(const void* data, size_t bytes);
         void writeIndex(const std::filesystem::path& path) const;
     };

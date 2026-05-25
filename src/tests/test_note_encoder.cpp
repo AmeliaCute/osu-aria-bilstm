@@ -38,8 +38,8 @@ SliderTickRate:1
 [HitObjects]
 256,192,1000,5,0,0:0:0:0:
 300,192,1000,1,2,0:0:0:0:
-100,100,1500,2,8,B|200:100|200:200,1,280,4|0,1:2|0:0,0:0:0:0:
-100,100,1510,1,0,1:0:0:0:
+100,100,1500,2,8,B|200:100|200:200,1,280,4|2,1:2|0:0,0:0:0:0:
+100,100,1510,1,0,1:0:2:80:
 400,300,2500,1,0,0:0:0:0:
 )";
 
@@ -73,6 +73,9 @@ SliderTickRate:1
         checker.Expect(geometry.Ctrl[0] == 100 && geometry.Ctrl[1] == 0 && geometry.Ctrl[6] == 100 && geometry.Ctrl[7] == 100, "control points padded with the end point");
         checker.Expect(geometry.SpanQ == 12743 && geometry.VelocityQ == 2000, "slide duration and velocity");
 
+        checker.Expect(diff.Sounds.size() == diff.Events.size(), "one sound record per event");
+        checker.Expect(diff.Sounds[1].Volume == 60 && diff.Sounds[1].SampleIndex == 0 && diff.Sounds[1].BodyAdditions == 4 && diff.Sounds[1].EdgeAdditions == 1, "slider volume from the timing point, body clap, whistle on the tail");
+        checker.Expect(diff.Sounds[2].Volume == 80 && diff.Sounds[2].SampleIndex == 2 && diff.Sounds[2].BodyAdditions == 0, "hit sample overrides volume and custom index");
         checker.Expect(diff.Events[1].PrevBack == 1 && diff.Events[2].PrevBack == 2 && diff.Events[0].PrevBack == 0, "previous note respects the 3 frame context lag");
         checker.Expect(diff.Events[2].RefBack == 0 && diff.Events[3].RefBack == 1, "reference movement links");
     }

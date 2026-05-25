@@ -24,6 +24,10 @@ namespace osubilstm::pack
     inline constexpr double SPAN_QUANT = 65535.0;
     inline constexpr double SPINNER_SPAN_MS = 10.0;
     inline constexpr double VELOCITY_QUANT = 1000.0;
+    inline constexpr double RELATIVE_ENERGY_SCALE = 31.0;
+    inline constexpr int MUSIC_BLOCK_FRAMES = 43;
+    inline constexpr int SAMPLE_INDEX_CLASSES = 4;
+    inline constexpr int VOLUME_CLASSES = 11;
 
     struct NoteEvent
     {
@@ -58,6 +62,26 @@ namespace osubilstm::pack
         uint8_t SampleSet;
         uint8_t Volume;
         int32_t StateIndex;
+    };
+
+    struct NoteSound
+    {
+        uint8_t Volume;
+        uint8_t SampleIndex;
+        uint8_t BodyAdditions;
+        uint8_t EdgeAdditions;
+    };
+
+    struct MusicFrame
+    {
+        int8_t RelativeEnergy;
+        uint8_t Onset;
+        uint8_t LowOnset;
+        uint8_t HighOnset;
+        uint8_t Brightness;
+        uint8_t Novelty;
+        uint8_t RepeatLag;
+        uint8_t RepeatConfidence;
     };
 
     struct SetRecord
@@ -101,6 +125,8 @@ namespace osubilstm::pack
     static_assert(sizeof(NoteEvent) == 16);
     static_assert(sizeof(SliderGeometry) == 24);
     static_assert(sizeof(TimingRecord) == 24);
+    static_assert(sizeof(NoteSound) == 4);
+    static_assert(sizeof(MusicFrame) == 8);
     static_assert(sizeof(SetRecord) == 32);
     static_assert(sizeof(DiffRecord) == 128);
 

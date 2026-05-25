@@ -24,6 +24,7 @@ namespace osubilstm::pack
         std::string Name;
         int FrameCount = 0;
         std::vector<float> Mfcc;
+        std::vector<kernels::SpectralFrame> Spectral;
         std::vector<LoadedMap> Maps;
         uint32_t DroppedDiffs = 0;
     };
@@ -33,7 +34,7 @@ namespace osubilstm::pack
         public:
         explicit MfccEnginePool(int engineCount);
 
-        std::vector<float> Compute(const std::vector<float>& samples);
+        kernels::AudioFeatures Compute(const std::vector<float>& samples);
 
         private:
         std::mutex mutex;

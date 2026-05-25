@@ -52,8 +52,10 @@ namespace osubilstm::pack
         mapped = static_cast<const std::byte*>(address);
         std::memcpy(&header, mapped, sizeof(header));
 
-        if(header.Magic != PACK_MAGIC || header.Version != FORMAT_VERSION) throw std::runtime_error("not an osubilstm pack: " + path.string());
-        if(header.TimingOffset + header.TimingBytes > mappedBytes) throw std::runtime_error("truncated pack: " + path.string());
+        if(header.Magic != PACK_MAGIC || header.Version < OLDEST_FORMAT_VERSION || header.Version > FORMAT_VERSION) throw std::runtime_error("not an osubilstm pack: " + path.string());
+        if(header.Version < FORMAT_VERSION) header.MusicBytes = header.SoundsBytes = 0;
+
+        if(header.TimingOffset + header.TimingBytes > mappedBytes || header.MusicOffset + header.MusicBytes > mappedBytes) throw std::runtime_error("truncated pack: " + path.string());
     }
 
     void PackReader::readIndex(const std::filesystem::path& path)
@@ -64,7 +66,7 @@ namespace osubilstm::pack
 
         file.read(reinterpret_cast<char*>(&index), sizeof(index));
 
-        if(index.Magic != INDEX_MAGIC || index.Version != FORMAT_VERSION) throw std::runtime_error("not an osubilstm index: " + path.string());
+        if(index.Magic != INDEX_MAGIC || index.Version < OLDEST_FORMAT_VERSION || index.Version > FORMAT_VERSION) throw std::runtime_error("not an osubilstm index: " + path.string());
 
         readArray(file, sets, index.SetCount);
         readArray(file, diffs, index.DiffCount);
@@ -91,6 +93,23 @@ namespace osubilstm::pack
     std::span<const TimingRecord> PackReader::Timing() const
     {
         return section<TimingRecord>(header.TimingOffset, header.TimingBytes);
+    }
+
+    std::span<const MusicFrame> PackReader::Music() const
+    {
+        return section<MusicFrame>(header.MusicOffset, header.MusicBytes);
+    }
+
+    std::span<const NoteSound> PackReader::Sounds() const
+    {
+        return section<NoteSound>(header.SoundsOffset, header.SoundsBytes);
+    }
+
+    std::span<const MusicFrame> PackReader::SetMusic(const SetRecord& set) const
+    {
+        if(Music().empty()) return {};
+
+        return Music().subspan(set.MfccFirstFrame, set.FrameCount);
     }
 
     std::span<const int8_t> PackReader::SetMfcc(const SetRecord& set) const
