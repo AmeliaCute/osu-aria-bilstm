@@ -22,6 +22,15 @@ namespace osubilstm::model
         int OutputRows = 1;
     };
 
+    inline ModelShape FullModelShape()
+    {
+        ModelShape shape;
+        shape.InputRows = config::FULL_INPUT_SIZE;
+        shape.InputStride = config::AlignUp(config::FULL_INPUT_SIZE, config::INPUT_ALIGNMENT);
+        shape.OutputRows = config::OUT_FULL_SIZE;
+        return shape;
+    }
+
     class ParameterLayout
     {
         public:

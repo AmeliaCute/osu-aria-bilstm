@@ -201,7 +201,7 @@ namespace osubilstm::model
         {
             for(int row = 0; row < shape.OutputRows; ++row)
             {
-                const bool hitsoundRow = row >= config::OUT_NC;
+                const bool hitsoundRow = row >= config::OUT_NC && row < config::OUT_SIZE;
                 parameters[layout.HeadWeights() + static_cast<size_t>(column) * shape.OutputRows + row] = hitsoundRow ? 0.0f : normal(random);
             }
         }
