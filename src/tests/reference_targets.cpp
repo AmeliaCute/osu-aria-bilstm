@@ -216,6 +216,8 @@ int main()
     augment.NoiseProbability = 0.0f;
     augment.JitterProbability = 0.0f;
     augment.DraftProbability = 1.0f;
+    augment.FixProbability = 0.0f;
+    augment.TrainKnownNotes = 1;
     augment.Seed = 11;
     size_t noteFrames = 0;
     size_t mismatchedFrames = 0;

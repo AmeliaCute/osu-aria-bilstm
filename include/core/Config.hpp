@@ -106,6 +106,19 @@ namespace osubilstm::config
     inline constexpr int TGT_HS_MASK = OUT_SIZE + 3;
     inline constexpr int MODEL_TARGET_SIZE = OUT_SIZE + 4;
 
+    inline constexpr int N_VOLUME_CLASSES = 11;
+    inline constexpr int N_SAMPLE_INDEX_CLASSES = 4;
+    inline constexpr int OUT_BEAT = OUT_SIZE;
+    inline constexpr int OUT_DOWNBEAT = OUT_BEAT + 1;
+    inline constexpr int OUT_KIAI = OUT_DOWNBEAT + 1;
+    inline constexpr int OUT_TEMPO = OUT_KIAI + 1;
+    inline constexpr int OUT_DENSITY = OUT_TEMPO + N_TEMPO_CLASSES;
+    inline constexpr int OUT_VOLUME = OUT_DENSITY + 1;
+    inline constexpr int OUT_SAMPLE_INDEX = OUT_VOLUME + N_VOLUME_CLASSES;
+    inline constexpr int OUT_BODY_ADD = OUT_SAMPLE_INDEX + N_SAMPLE_INDEX_CLASSES;
+    inline constexpr int OUT_EDGE_ADD = OUT_BODY_ADD + N_ADDITIONS;
+    inline constexpr int OUT_FULL_SIZE = OUT_EDGE_ADD + N_ADDITIONS;
+
     inline constexpr double ALPHA = 0.60;
     inline constexpr double BETA = 0.20;
     inline constexpr double GAMMA = 0.12;
@@ -117,6 +130,17 @@ namespace osubilstm::config
     inline constexpr double NC_W = 0.10;
     inline constexpr double ADD_W = 0.10;
     inline constexpr double SSET_W = 0.05;
+    inline constexpr double BEAT_W = 0.10;
+    inline constexpr double DOWNBEAT_W = 0.05;
+    inline constexpr double KIAI_W = 0.05;
+    inline constexpr double TEMPO_W = 0.05;
+    inline constexpr double TEMPO_NEIGHBOUR_SHARE = 0.15;
+    inline constexpr double LOCAL_DENSITY_W = 0.05;
+    inline constexpr double VOLUME_W = 0.03;
+    inline constexpr double SAMPLE_INDEX_W = 0.02;
+    inline constexpr double SLIDER_SOUND_W = 0.05;
+    inline constexpr double BEAT_POS_WEIGHT = 8.0;
+    inline constexpr double LOCAL_DENSITY_MAX = 8.0;
     inline constexpr double TARGET_WIDEN = 0.25;
     inline constexpr double LABEL_SMOOTH = 0.05;
     inline constexpr double POS_WEIGHT_MAX = 150.0;
@@ -140,6 +164,9 @@ namespace osubilstm::config
     inline constexpr double TIMING_JITTER_PROB = 0.5;
     inline constexpr double PLACEMENT_MODE_PROB = 0.5;
     inline constexpr double DRAFT_JITTER_PX = 4.0;
+    inline constexpr double TIMING_HIDDEN_PROB = 0.5;
+    inline constexpr double FIX_MODE_PROB = 0.5;
+    inline constexpr int FIX_SPAN_MAX_BARS = 8;
 
     inline constexpr int PEAK_RADIUS = 2;
     inline constexpr int CONTEXT_LAG = PEAK_RADIUS + 1;

@@ -53,7 +53,7 @@ namespace osubilstm::kernels
 
         __device__ uint32_t windowFlags(const AugmentSettings& augment, uint64_t seed, int actual)
         {
-            if(!augment.Enabled) return (augment.ForceDraft ? WINDOW_DRAFT : 0u) | (augment.ForceContext ? WINDOW_CONTEXT : 0u);
+            if(!augment.Enabled) return (augment.ForceDraft ? WINDOW_DRAFT : 0u) | (augment.ForceContext ? WINDOW_CONTEXT : 0u) | (augment.ForceTimingHidden ? WINDOW_TIMING_HIDDEN : 0u);
 
             uint32_t flags = 0;
 
@@ -63,8 +63,22 @@ namespace osubilstm::kernels
             if(actual > 1 && uniformAt(seed, 4) < augment.JitterProbability) flags |= WINDOW_JITTER;
             if(uniformAt(seed, 5) < augment.DraftProbability) flags |= WINDOW_DRAFT | WINDOW_CONTEXT;
             if(uniformAt(seed, 10) < augment.StarHiddenProbability) flags |= WINDOW_STAR_HIDDEN;
+            if(!(flags & WINDOW_DRAFT) && uniformAt(seed, 11) < augment.TimingHiddenProbability) flags |= WINDOW_TIMING_HIDDEN;
+            if((flags & WINDOW_DRAFT) && uniformAt(seed, 12) < augment.FixProbability) flags |= WINDOW_FIX;
 
             return flags;
+        }
+
+        __device__ void placeFixSpan(const DatasetView& data, const pack::DiffRecord& diff, WindowState& state)
+        {
+            const TimingState timing = TimingStateAt(data.Timing + diff.FirstTiming, static_cast<int>(diff.TimingCount), FrameTimeMs(static_cast<int>(state.Start)));
+            const double barFrames = timing.BeatLength * timing.Meter / config::FRAME_DT_MS;
+            const int bars = 1 + min(static_cast<int>(uniformAt(state.Seed, 13) * config::FIX_SPAN_MAX_BARS), config::FIX_SPAN_MAX_BARS - 1);
+            const int length = min(static_cast<int>(ceil(bars * barFrames)), state.Actual);
+            const int offset = static_cast<int>(uniformAt(state.Seed, 14) * static_cast<float>(state.Actual - length));
+            state.KeepGeometry = 1.0f;
+            state.SpanStart = state.Start + static_cast<uint32_t>(offset);
+            state.SpanEnd = state.SpanStart + static_cast<uint32_t>(length);
         }
 
         __global__ void setupWindows(DatasetView data, StepSource source, BatchLayout layout, AugmentSettings augment, WindowState* states)
@@ -85,7 +99,7 @@ namespace osubilstm::kernels
             state.Actual = remaining < layout.Window ? (remaining > 0 ? remaining : 0) : layout.Window;
             state.SongFrames = static_cast<int>(set.FrameCount);
             state.Seed = SplitMix64(augment.Seed ^ (static_cast<uint64_t>(step) << 24) ^ static_cast<uint64_t>(window));
-            state.Flags = windowFlags(augment, state.Seed, state.Actual);
+            state.Flags = windowFlags(augment, state.Seed, state.Actual) | (augment.TrainKnownNotes ? WINDOW_TRAIN_KNOWN : 0u);
             state.PhaseShift = (2.0f * uniformAt(state.Seed, 6) - 1.0f) * augment.JitterFrames;
             state.TempoScale = 1.0f + (2.0f * uniformAt(state.Seed, 7) - 1.0f) * augment.TempoJitter;
             state.KeepGeometry = uniformAt(state.Seed, 8) < 0.25f ? 0.0f : 0.5f + 0.35f * uniformAt(state.Seed, 9);
@@ -94,6 +108,9 @@ namespace osubilstm::kernels
             const int last = lowerBoundFrame(events, static_cast<int>(diff.EventCount), reference.Start + static_cast<uint32_t>(state.Actual));
             state.FirstEvent = diff.FirstEvent + static_cast<uint32_t>(first);
             state.EventCount = static_cast<uint32_t>(last - first);
+
+            if(state.Flags & WINDOW_FIX) placeFixSpan(data, diff, state);
+
             states[window] = state;
         }
 
@@ -174,8 +191,12 @@ namespace osubilstm::kernels
             PhaseRows(beat, measure, conditioning + 8);
         }
 
-        __device__ bool geometryKnown(const WindowState& state, int noteIndex)
+        __device__ bool geometryKnown(const DatasetView& data, const pack::DiffRecord& diff, const WindowState& state, int noteIndex)
         {
+            const uint32_t frame = data.Events[diff.FirstEvent + noteIndex].Frame;
+
+            if(frame >= state.SpanStart && frame < state.SpanEnd) return false;
+
             return uniformAt(state.Seed ^ 0xA5A5A5A5ull, static_cast<uint64_t>(noteIndex)) < state.KeepGeometry;
         }
 
@@ -202,7 +223,7 @@ namespace osubilstm::kernels
 
         __device__ void previousDraftRows(const DatasetView& data, const pack::DiffRecord& diff, const WindowState& state, int previous, float* draft)
         {
-            if(previous < 0 || !geometryKnown(state, previous)) return;
+            if(previous < 0 || !geometryKnown(data, diff, state, previous)) return;
 
             const PlacedNote note = noteAt(data, diff, state, previous);
             const pack::NoteEvent& event = data.Events[diff.FirstEvent + previous];
@@ -217,7 +238,7 @@ namespace osubilstm::kernels
 
             draft[14] = static_cast<float>(age) / COMBO_LOOKBACK;
 
-            if(previous == 0 || !geometryKnown(state, previous - 1)) return;
+            if(previous == 0 || !geometryKnown(data, diff, state, previous - 1)) return;
 
             const PlacedNote before = noteAt(data, diff, state, previous - 1);
             const double dx = note.HeadX - before.ExitX;
@@ -251,7 +272,7 @@ namespace osubilstm::kernels
             draft[3] = next + 1 < count ? beatsBetween(songFrame, static_cast<int>(data.Events[diff.FirstEvent + next + 1].Frame), beatMs, 8.0) : 1.0f;
             previousDraftRows(data, diff, state, previous, draft);
 
-            if(next >= count || !geometryKnown(state, next)) return;
+            if(next >= count || !geometryKnown(data, diff, state, next)) return;
 
             const PlacedNote upcoming = noteAt(data, diff, state, next);
             draft[10] = static_cast<float>((upcoming.HeadX + jitterPixels(state, next, 0)) / config::OSU_X_MAX);
@@ -311,6 +332,11 @@ namespace osubilstm::kernels
 
                 if(track) jitterRows(*track, state, frame, values + config::COND_ROW);
 
+                if(state.Flags & WINDOW_TIMING_HIDDEN)
+                {
+                    for(int k = config::BPM_ROW; k < config::COND_ROW + config::N_COND; ++k) values[k] = 0.0f;
+                }
+
                 values[config::DENSITY_ROW] = static_cast<float>(ClampUnit(diff.Density / config::DENSITY_MAX));
                 values[config::PROGRESS_ROW] = static_cast<float>(songFrame) / static_cast<float>(state.SongFrames);
 
@@ -332,7 +358,7 @@ namespace osubilstm::kernels
             __shared__ PhaseTrack track;
             const int window = blockIdx.x;
             const WindowState state = states[window];
-            const bool jitter = (state.Flags & WINDOW_JITTER) != 0 && state.Actual > 1 && state.Actual <= MAX_JITTER_WINDOW;
+            const bool jitter = (state.Flags & (WINDOW_JITTER | WINDOW_TIMING_HIDDEN)) == WINDOW_JITTER && state.Actual > 1 && state.Actual <= MAX_JITTER_WINDOW;
 
             if(jitter) unwrapPhases(data, state, track);
 
@@ -364,10 +390,9 @@ namespace osubilstm::kernels
             return context;
         }
 
-        __device__ void encodeSlider(const DatasetView& data, const pack::DiffRecord& diff, const WindowState& state, const NoteContextView& context, const PlacedNote& note, const pack::NoteEvent& event, FrameTarget& target)
+        __device__ void encodeSlider(const DatasetView& data, const pack::DiffRecord& diff, const WindowState& state, const NoteContextView& context, const PlacedNote& note, const pack::NoteEvent& event, bool placementTrained, FrameTarget& target)
         {
             const pack::SliderGeometry* geometry = geometryOf(data, diff, event);
-            const bool withContext = (state.Flags & WINDOW_CONTEXT) != 0;
             const SliderCode code = EncodeSlider(context, note, geometry, (state.Flags & WINDOW_FLIP_X) != 0, (state.Flags & WINDOW_FLIP_Y) != 0);
             target.Flags |= TARGET_PRIMARY_SLIDER;
             target.SliderLengthBin = static_cast<uint8_t>(code.LengthBin);
@@ -375,7 +400,7 @@ namespace osubilstm::kernels
 
             if(!code.ShapeValid) return;
 
-            target.Flags |= TARGET_SHAPE_VALID | (withContext ? TARGET_SHAPE_MASK : 0);
+            target.Flags |= TARGET_SHAPE_VALID | (placementTrained ? TARGET_SHAPE_MASK : 0);
             target.SliderDirectionBin = static_cast<uint8_t>(code.DirectionBin);
 
             for(int k = 0; k < config::N_SHAPE; ++k) target.Shape[k] = code.Shape[k];
@@ -388,8 +413,8 @@ namespace osubilstm::kernels
             if(!data.Sounds) return;
 
             const pack::NoteSound sound = data.Sounds[eventIndex];
-            target.VolumeClass = static_cast<uint8_t>(min(static_cast<int>(sound.Volume + 5) / 10, pack::VOLUME_CLASSES - 1));
-            target.SampleIndexClass = static_cast<uint8_t>(min(static_cast<int>(sound.SampleIndex), pack::SAMPLE_INDEX_CLASSES - 1));
+            target.VolumeClass = static_cast<uint8_t>(min(static_cast<int>(sound.Volume + 5) / 10, config::N_VOLUME_CLASSES - 1));
+            target.SampleIndexClass = static_cast<uint8_t>(min(static_cast<int>(sound.SampleIndex), config::N_SAMPLE_INDEX_CLASSES - 1));
             target.BodyAdditions = sound.BodyAdditions;
             target.EdgeAdditions = sound.EdgeAdditions;
         }
@@ -435,7 +460,7 @@ namespace osubilstm::kernels
             const TimingState timing = TimingStateAt(data.Timing + diff.FirstTiming, static_cast<int>(diff.TimingCount), timeMs);
             FrameTarget& target = targets[index];
             target.DensityQ = localDensity(data, diff, songFrame, timing.BeatLength);
-            target.FrameFlags = timing.Kiai ? FRAME_KIAI : 0;
+            target.FrameFlags = FRAME_VALID | (timing.Kiai ? FRAME_KIAI : 0);
 
             if(!timing.Timed) return;
 
@@ -452,6 +477,7 @@ namespace osubilstm::kernels
             const WindowState state = states[window];
             const pack::DiffRecord& diff = data.Diffs[state.Diff];
             const bool withContext = (state.Flags & WINDOW_CONTEXT) != 0;
+            const bool skipKnown = (state.Flags & (WINDOW_DRAFT | WINDOW_TRAIN_KNOWN)) == WINDOW_DRAFT;
 
             for(uint32_t k = threadIdx.x; k < state.EventCount; k += blockDim.x)
             {
@@ -460,10 +486,12 @@ namespace osubilstm::kernels
                 const PlacedNote note = noteAt(data, diff, state, index);
                 const NoteContextView context = contextFor(data, diff, state, index, event);
                 const MovementCode movement = EncodeMovement(context, note.HeadX, note.HeadY, note.Type);
+                const bool hidden = !skipKnown || !geometryKnown(data, diff, state, index);
+                const bool placementTrained = withContext && hidden;
                 FrameTarget target{};
-                target.Flags = TARGET_NOTE | (movement.AngleValid ? TARGET_ANGLE_VALID : 0);
+                target.Flags = TARGET_NOTE | (movement.AngleValid ? TARGET_ANGLE_VALID : 0) | (hidden ? TARGET_HITSOUND_MASK : 0);
 
-                if(withContext) target.Flags |= TARGET_HITSOUND_MASK | (movement.PositionValid ? TARGET_POSITION_MASK : 0) | (movement.AngleValid ? TARGET_ANGLE_MASK : 0);
+                if(placementTrained) target.Flags |= (movement.PositionValid ? TARGET_POSITION_MASK : 0) | (movement.AngleValid ? TARGET_ANGLE_MASK : 0);
 
                 target.TypeMask = event.TypeMask;
                 target.DistBin = static_cast<uint8_t>(movement.DistBin);
@@ -473,7 +501,7 @@ namespace osubilstm::kernels
                 target.AdditionSet = static_cast<uint8_t>(pack::AdditionSet(event.Sound));
                 soundTargets(data, state.FirstEvent + k, target);
 
-                if(note.Type == pack::NOTE_SLIDER) encodeSlider(data, diff, state, context, note, event, target);
+                if(note.Type == pack::NOTE_SLIDER) encodeSlider(data, diff, state, context, note, event, placementTrained, target);
 
                 targets[static_cast<size_t>(window) * layout.Window + (event.Frame - state.Start)] = target;
             }

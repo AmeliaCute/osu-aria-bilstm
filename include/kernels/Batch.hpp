@@ -23,11 +23,15 @@ namespace osubilstm::kernels
     inline constexpr uint32_t WINDOW_CONTEXT = 32;
     inline constexpr uint32_t WINDOW_EMPTY = 64;
     inline constexpr uint32_t WINDOW_STAR_HIDDEN = 128;
+    inline constexpr uint32_t WINDOW_TIMING_HIDDEN = 256;
+    inline constexpr uint32_t WINDOW_FIX = 512;
+    inline constexpr uint32_t WINDOW_TRAIN_KNOWN = 1024;
 
     inline constexpr uint8_t FRAME_BEAT = 1;
     inline constexpr uint8_t FRAME_DOWNBEAT = 2;
     inline constexpr uint8_t FRAME_KIAI = 4;
     inline constexpr uint8_t FRAME_TIMED = 8;
+    inline constexpr uint8_t FRAME_VALID = 16;
 
     inline constexpr uint8_t TARGET_NOTE = 1;
     inline constexpr uint8_t TARGET_POSITION_MASK = 2;
@@ -71,6 +75,8 @@ namespace osubilstm::kernels
         float PhaseShift;
         float TempoScale;
         float KeepGeometry;
+        uint32_t SpanStart;
+        uint32_t SpanEnd;
         uint64_t Seed;
     };
 
@@ -79,6 +85,8 @@ namespace osubilstm::kernels
         int Enabled = 0;
         int ForceDraft = 0;
         int ForceContext = 1;
+        int ForceTimingHidden = 0;
+        int TrainKnownNotes = 0;
         float NoiseProbability = static_cast<float>(config::NOISE_PROB);
         float NoiseSigma = config::NOISE_SIGMA;
         float MirrorProbability = static_cast<float>(config::MIRROR_PROB);
@@ -87,6 +95,8 @@ namespace osubilstm::kernels
         float TempoJitter = static_cast<float>(config::BPM_JITTER);
         float DraftProbability = static_cast<float>(config::PLACEMENT_MODE_PROB);
         float StarHiddenProbability = static_cast<float>(config::STAR_HIDDEN_PROB);
+        float TimingHiddenProbability = static_cast<float>(config::TIMING_HIDDEN_PROB);
+        float FixProbability = static_cast<float>(config::FIX_MODE_PROB);
         uint64_t Seed = 0;
     };
 

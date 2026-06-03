@@ -26,8 +26,6 @@ namespace osubilstm::pack
     inline constexpr double VELOCITY_QUANT = 1000.0;
     inline constexpr double RELATIVE_ENERGY_SCALE = 31.0;
     inline constexpr int MUSIC_BLOCK_FRAMES = 43;
-    inline constexpr int SAMPLE_INDEX_CLASSES = 4;
-    inline constexpr int VOLUME_CLASSES = 11;
 
     struct NoteEvent
     {

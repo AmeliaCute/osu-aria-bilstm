@@ -66,7 +66,7 @@ namespace
             const auto codes = reader.SetMfcc(record);
             checker.Expect(reader.String(record.Name) == sets[s].Name && record.FrameCount == sets[s].FrameCount, "set record");
             checker.Expect(std::memcmp(codes.data(), sets[s].Mfcc.data(), codes.size()) == 0, "mfcc bytes");
-        checker.Expect(reader.SetMusic(record).size() == record.FrameCount && std::memcmp(reader.SetMusic(record).data(), sets[s].Music.data(), record.FrameCount * sizeof(osubilstm::pack::MusicFrame)) == 0, "music frames");
+            checker.Expect(reader.SetMusic(record).size() == record.FrameCount && std::memcmp(reader.SetMusic(record).data(), sets[s].Music.data(), record.FrameCount * sizeof(osubilstm::pack::MusicFrame)) == 0, "music frames");
 
             for(uint32_t d = 0; d < record.DiffCount; ++d)
             {
@@ -76,7 +76,7 @@ namespace
                 checker.Expect(reader.String(diff.Creator) == expected.Creator && reader.String(diff.Version) == expected.Version, "diff strings");
                 checker.Expect(std::memcmp(&reader.Events()[diff.FirstEvent], expected.Events.data(), expected.Events.size() * sizeof(osubilstm::pack::NoteEvent)) == 0, "events");
                 checker.Expect(std::memcmp(&reader.Sounds()[diff.FirstEvent], expected.Sounds.data(), expected.Sounds.size() * sizeof(osubilstm::pack::NoteSound)) == 0, "note sounds");
-            checker.Expect(reader.Timing()[diff.FirstTiming].OffsetMs == expected.Timing[0].OffsetMs, "timing");
+                checker.Expect(reader.Timing()[diff.FirstTiming].OffsetMs == expected.Timing[0].OffsetMs, "timing");
             }
         }
     }
