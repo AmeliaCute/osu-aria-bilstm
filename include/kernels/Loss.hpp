@@ -28,6 +28,14 @@ namespace osubilstm::kernels
         LOSS_ADDITIONS,
         LOSS_NORMAL_SET,
         LOSS_ADDITION_SET,
+        LOSS_BEAT,
+        LOSS_DOWNBEAT,
+        LOSS_KIAI,
+        LOSS_TEMPO,
+        LOSS_DENSITY,
+        LOSS_VOLUME,
+        LOSS_SAMPLE_INDEX,
+        LOSS_SLIDER_SOUNDS,
         LOSS_TERMS
     };
 
