@@ -36,7 +36,7 @@ namespace osubilstm::data
         ::close(file);
     }
 
-    void UringReader::submit(uint64_t offset, size_t bytes, std::byte* destination)
+    void UringReader::prepare(uint64_t offset, size_t bytes, void* destination)
     {
         io_uring_sqe* entry = io_uring_get_sqe(&ring);
 
@@ -44,7 +44,6 @@ namespace osubilstm::data
 
         io_uring_prep_read(entry, file, destination, static_cast<unsigned>(bytes), offset);
         io_uring_sqe_set_data64(entry, bytes);
-        io_uring_submit(&ring);
     }
 
     size_t UringReader::reap()
@@ -73,16 +72,39 @@ namespace osubilstm::data
 
         while(completed < bytes)
         {
-            while(submitted < bytes && inFlight < depth)
+            const unsigned before = inFlight;
+
+            for(; submitted < bytes && inFlight < depth; ++inFlight)
             {
                 const size_t chunk = std::min(CHUNK_BYTES, bytes - submitted);
-                submit(offset + submitted, chunk, target + submitted);
+                prepare(offset + submitted, chunk, target + submitted);
                 submitted += chunk;
-                ++inFlight;
             }
+
+            if(inFlight != before) io_uring_submit(&ring);
 
             completed += reap();
             --inFlight;
+        }
+    }
+
+    void UringReader::ReadMany(std::span<const ReadRequest> requests)
+    {
+        size_t next = 0;
+        size_t completed = 0;
+        unsigned inFlight = 0;
+
+        while(completed < requests.size())
+        {
+            const unsigned before = inFlight;
+
+            for(; next < requests.size() && inFlight < depth; ++inFlight, ++next) prepare(requests[next].Offset, requests[next].Bytes, requests[next].Destination);
+
+            if(inFlight != before) io_uring_submit(&ring);
+
+            reap();
+            --inFlight;
+            ++completed;
         }
     }
 }

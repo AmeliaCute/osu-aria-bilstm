@@ -4,9 +4,17 @@
 #include <cstdint>
 #include <filesystem>
 #include <liburing.h>
+#include <span>
 
 namespace osubilstm::data
 {
+    struct ReadRequest
+    {
+        uint64_t Offset;
+        uint32_t Bytes;
+        void* Destination;
+    };
+
     class UringReader
     {
         public:
@@ -16,13 +24,14 @@ namespace osubilstm::data
         UringReader& operator=(const UringReader&) = delete;
 
         void Read(uint64_t offset, size_t bytes, void* destination);
+        void ReadMany(std::span<const ReadRequest> requests);
 
         private:
         int file = -1;
         unsigned depth;
         io_uring ring{};
 
-        void submit(uint64_t offset, size_t bytes, std::byte* destination);
+        void prepare(uint64_t offset, size_t bytes, void* destination);
         size_t reap();
     };
 }
