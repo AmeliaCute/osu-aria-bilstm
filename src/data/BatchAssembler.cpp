@@ -20,6 +20,32 @@ namespace osubilstm::data
         : dataset(source), layout(batchLayout), precision(inputPrecision), windows(maxWindows), staging(maxWindows), states(static_cast<size_t>(batchLayout.Batch)), inputs(static_cast<size_t>(batchLayout.Batch) * batchLayout.Window * batchLayout.InputStride * elementBytes(inputPrecision)), targets(static_cast<size_t>(batchLayout.Batch) * batchLayout.Window)
     {
         kernels::InitializeShapePrototypes();
+
+        if(!dataset.Streamed()) return;
+
+        streamer.emplace(dataset.Pack(), dataset.PackPath(), layout);
+        stepWindows.resize(static_cast<size_t>(layout.Batch));
+    }
+
+    kernels::DatasetView BatchAssembler::view() const
+    {
+        kernels::DatasetView result = dataset.View();
+
+        if(!streamer) return result;
+
+        result.Mfcc = streamer->Mfcc();
+        result.Music = streamer->Music();
+        result.StreamedWindow = layout.Window;
+        return result;
+    }
+
+    void BatchAssembler::Prepare(int step, cudaStream_t stream)
+    {
+        if(!streamer || windowCount == 0) return;
+
+        for(int b = 0; b < layout.Batch; ++b) stepWindows[b] = staging[(static_cast<size_t>(step) * layout.Batch + b) % windowCount];
+
+        streamer->Stage(stepWindows, stream);
     }
 
     void BatchAssembler::SetWindows(std::span<const kernels::WindowRef> source, cudaStream_t stream)
@@ -38,8 +64,9 @@ namespace osubilstm::data
         source.Windows = windows.Data();
         source.Step = deviceStep;
         source.WindowCount = std::max(windowCount, 1);
-        kernels::LaunchWindowSetup(dataset.View(), source, layout, augment, states.Data(), stream);
-        kernels::LaunchGather(dataset.View(), states.Data(), layout, precision, inputs.Data(), stream);
-        kernels::LaunchTargets(dataset.View(), states.Data(), layout, targets.Data(), stream);
+        const kernels::DatasetView data = view();
+        kernels::LaunchWindowSetup(data, source, layout, augment, states.Data(), stream);
+        kernels::LaunchGather(data, states.Data(), layout, precision, inputs.Data(), stream);
+        kernels::LaunchTargets(data, states.Data(), layout, targets.Data(), stream);
     }
 }

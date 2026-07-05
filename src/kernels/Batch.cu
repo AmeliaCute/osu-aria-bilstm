@@ -95,7 +95,7 @@ namespace osubilstm::kernels
             WindowState state{};
             state.Diff = reference.Diff;
             state.Start = reference.Start;
-            state.SetFirstFrame = set.MfccFirstFrame;
+            state.SetFirstFrame = data.StreamedWindow > 0 ? static_cast<uint64_t>(window) * static_cast<uint64_t>(data.StreamedWindow) - reference.Start : set.MfccFirstFrame;
             state.Actual = remaining < layout.Window ? (remaining > 0 ? remaining : 0) : layout.Window;
             state.SongFrames = static_cast<int>(set.FrameCount);
             state.Seed = SplitMix64(augment.Seed ^ (static_cast<uint64_t>(step) << 24) ^ static_cast<uint64_t>(window));

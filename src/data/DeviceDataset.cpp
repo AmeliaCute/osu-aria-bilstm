@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <fstream>
 #include <span>
+#include <string>
 
 namespace osubilstm::data
 {
@@ -24,6 +26,8 @@ namespace osubilstm::data
             return buffer;
         }
 
+        constexpr size_t HOST_SHARE_DIVISOR = 2;
+
         bool fitsOnDevice(size_t bytes, size_t reservedBytes)
         {
             size_t free = 0;
@@ -31,12 +35,35 @@ namespace osubilstm::data
             gpu::ThrowIfFailed(cudaMemGetInfo(&free, &total), "cudaMemGetInfo");
             return free > bytes + reservedBytes;
         }
+
+        size_t availableHostBytes()
+        {
+            std::ifstream meminfo("/proc/meminfo");
+            std::string key;
+            size_t kilobytes = 0;
+            std::string unit;
+
+            while(meminfo >> key >> kilobytes >> unit)
+            {
+                if(key == "MemAvailable:") return kilobytes * 1024;
+            }
+
+            return 0;
+        }
+
+        Residency choose(Residency requested, size_t bytes, size_t reservedBytes)
+        {
+            if(requested != Residency::Automatic) return requested;
+            if(fitsOnDevice(bytes, reservedBytes)) return Residency::Device;
+
+            return bytes < availableHostBytes() / HOST_SHARE_DIVISOR ? Residency::PinnedHost : Residency::Streamed;
+        }
     }
 
-    DeviceDataset::DeviceDataset(const pack::PackReader& pack, const std::filesystem::path& directory, Residency residency, size_t reservedBytes)
+    DeviceDataset::DeviceDataset(const pack::PackReader& source, const std::filesystem::path& directory, Residency requested, size_t reservedBytes)
+        : pack(source), packPath(pack::PackWriter::PackPath(directory)), residency(choose(requested, source.Header().MfccBytes + source.Header().MusicBytes, reservedBytes))
     {
         const auto start = std::chrono::steady_clock::now();
-        const std::filesystem::path packPath = pack::PackWriter::PackPath(directory);
         const pack::PackHeader& header = pack.Header();
         events = upload(pack.Events(), deviceBytes);
         geometry = upload(pack.Geometry(), deviceBytes);
@@ -44,9 +71,7 @@ namespace osubilstm::data
         diffs = upload(pack.Diffs(), deviceBytes);
         sets = upload(pack.Sets(), deviceBytes);
         sounds = upload(pack.Sounds(), deviceBytes);
-        onDevice = residency == Residency::Device || (residency == Residency::Automatic && fitsOnDevice(header.MfccBytes + header.MusicBytes, reservedBytes));
-
-        if(onDevice)
+        if(residency == Residency::Device)
         {
             mfcc = gpu::DeviceBuffer<int8_t>(header.MfccBytes);
             music = gpu::DeviceBuffer<pack::MusicFrame>(header.MusicBytes / sizeof(pack::MusicFrame));
@@ -54,7 +79,7 @@ namespace osubilstm::data
             uploadToDevice(packPath, header.MusicOffset, header.MusicBytes, music.Data());
             deviceBytes += mfcc.Bytes() + music.Bytes();
         }
-        else
+        else if(residency == Residency::PinnedHost)
         {
             UringReader reader(packPath);
             hostMfcc = gpu::PinnedBuffer<int8_t>(header.MfccBytes, true);
@@ -70,8 +95,8 @@ namespace osubilstm::data
         view.Diffs = diffs.Data();
         view.Sets = sets.Data();
         view.Sounds = pack.Sounds().empty() ? nullptr : sounds.Data();
-        view.Mfcc = onDevice ? mfcc.Data() : hostMfcc.DeviceView();
-        view.Music = header.MusicBytes == 0 ? nullptr : (onDevice ? music.Data() : hostMusic.DeviceView());
+        view.Mfcc = residency == Residency::Device ? mfcc.Data() : (residency == Residency::PinnedHost ? hostMfcc.DeviceView() : nullptr);
+        view.Music = header.MusicBytes == 0 || residency == Residency::Streamed ? nullptr : (residency == Residency::Device ? music.Data() : hostMusic.DeviceView());
         uploadSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     }
 

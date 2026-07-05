@@ -12,7 +12,8 @@ namespace osubilstm::data
     {
         Automatic,
         Device,
-        PinnedHost
+        PinnedHost,
+        Streamed
     };
 
     class DeviceDataset
@@ -22,13 +23,24 @@ namespace osubilstm::data
 
         const kernels::DatasetView& View() const { return view; }
 
-        bool OnDevice() const { return onDevice; }
+        bool OnDevice() const { return residency == Residency::Device; }
+
+        bool Streamed() const { return residency == Residency::Streamed; }
+
+        Residency Placement() const { return residency; }
+
+        const pack::PackReader& Pack() const { return pack; }
+
+        const std::filesystem::path& PackPath() const { return packPath; }
 
         size_t DeviceBytes() const { return deviceBytes; }
 
         double UploadSeconds() const { return uploadSeconds; }
 
         private:
+        const pack::PackReader& pack;
+        std::filesystem::path packPath;
+        Residency residency;
         kernels::DatasetView view;
         gpu::DeviceBuffer<int8_t> mfcc;
         gpu::PinnedBuffer<int8_t> hostMfcc;
@@ -40,7 +52,6 @@ namespace osubilstm::data
         gpu::DeviceBuffer<pack::TimingRecord> timing;
         gpu::DeviceBuffer<pack::DiffRecord> diffs;
         gpu::DeviceBuffer<pack::SetRecord> sets;
-        bool onDevice = false;
         size_t deviceBytes = 0;
         double uploadSeconds = 0.0;
 

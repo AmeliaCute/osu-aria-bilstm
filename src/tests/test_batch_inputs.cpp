@@ -10,6 +10,7 @@
 
 #include <cuda_fp16.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -27,8 +28,9 @@ namespace
         std::vector<kernels::WindowState> States;
     };
 
-    HostBatch runBatch(data::BatchAssembler& assembler, const int* step, const kernels::AugmentSettings& augment, gpu::Stream& stream)
+    HostBatch runBatch(data::BatchAssembler& assembler, int hostStep, const int* step, const kernels::AugmentSettings& augment, gpu::Stream& stream)
     {
+        assembler.Prepare(hostStep, stream.Get());
         assembler.Record(step, augment, stream.Get());
         HostBatch batch;
         const kernels::BatchLayout& layout = assembler.Layout();
@@ -166,6 +168,26 @@ namespace
                        "validation windows are identical every epoch");
         checker.Expect(train.PositiveWeight() > 1.0 && train.PositiveWeight() <= config::POS_WEIGHT_MAX, "positive weight in range");
     }
+
+    double shuffledStagingMilliseconds(const pack::PackReader& pack, const data::DeviceDataset& dataset)
+    {
+        constexpr int STAGED_STEPS = 50;
+        data::WindowSampler sampler(pack, data::SamplerOptions{});
+        const std::vector<kernels::WindowRef> windows = sampler.NextEpoch();
+        kernels::BatchLayout layout;
+        layout.Batch = BATCH;
+        layout.Window = WINDOW;
+        data::BatchAssembler assembler(dataset, layout, kernels::Precision::Float16, windows.size());
+        gpu::Stream stream;
+        assembler.SetWindows(windows, stream.Get());
+        stream.Synchronize();
+        const auto start = std::chrono::steady_clock::now();
+
+        for(int step = 0; step < STAGED_STEPS; ++step) assembler.Prepare(step, stream.Get());
+
+        stream.Synchronize();
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / STAGED_STEPS;
+    }
 }
 
 int main()
@@ -184,6 +206,7 @@ int main()
     const pack::PackReader pack(directory);
     const data::DeviceDataset dataset(pack, directory, data::Residency::Automatic, 1u << 30);
     checkSampler(pack, checker);
+    const double stagingMilliseconds = shuffledStagingMilliseconds(pack, dataset);
 
     data::SamplerOptions options;
     options.Part = data::Split::All;
@@ -203,7 +226,7 @@ int main()
     gpu::ThrowIfFailed(cudaMemcpyAsync(step.Data(), &stepValue, sizeof(int), cudaMemcpyHostToDevice, stream.Get()), "step");
 
     kernels::AugmentSettings plain;
-    const HostBatch clean = runBatch(assembler, step.Data(), plain, stream);
+    const HostBatch clean = runBatch(assembler, stepValue, step.Data(), plain, stream);
     const double firstBatchSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     const double rowsError = expectedRowsError(pack, clean, layout);
 
@@ -213,14 +236,16 @@ int main()
     jitterOnly.MirrorProbability = 0.0f;
     jitterOnly.DraftProbability = 0.0f;
     jitterOnly.JitterProbability = 1.0f;
+    jitterOnly.TimingHiddenProbability = 0.0f;
     jitterOnly.Seed = 99;
-    const HostBatch jittered = runBatch(assembler, step.Data(), jitterOnly, stream);
+    const HostBatch jittered = runBatch(assembler, stepValue, step.Data(), jitterOnly, stream);
     const double jitterWorst = jitterError(pack, jittered, layout);
+    const auto jitteredWindows = std::ranges::count_if(jittered.States, [](const kernels::WindowState& state) { return (state.Flags & kernels::WINDOW_JITTER) != 0; });
 
     kernels::AugmentSettings noiseOnly = jitterOnly;
     noiseOnly.JitterProbability = 0.0f;
     noiseOnly.NoiseProbability = 1.0f;
-    const HostBatch noisy = runBatch(assembler, step.Data(), noiseOnly, stream);
+    const HostBatch noisy = runBatch(assembler, stepValue, step.Data(), noiseOnly, stream);
     double sum = 0.0;
     double squares = 0.0;
     size_t count = 0;
@@ -238,6 +263,7 @@ int main()
     const double noiseMean = sum / count;
     const double noiseStd = std::sqrt(squares / count - noiseMean * noiseMean);
 
+    halfAssembler.Prepare(stepValue, stream.Get());
     halfAssembler.Record(step.Data(), plain, stream.Get());
     std::vector<__half> halves(clean.Inputs.size());
     gpu::ThrowIfFailed(cudaMemcpyAsync(halves.data(), halfAssembler.Inputs(), halves.size() * sizeof(__half), cudaMemcpyDeviceToHost, stream.Get()), "download half inputs");
@@ -246,10 +272,12 @@ int main()
 
     for(size_t i = 0; i < halves.size(); ++i) halfError = std::max(halfError, std::abs(static_cast<double>(__half2float(halves[i])) - clean.Inputs[i]) / std::max(1.0, std::abs(static_cast<double>(clean.Inputs[i]))));
 
-    std::cout << std::format("dataset on device {} ({:.1f} MB, upload {:.3f} s), time to first batch {:.3f} s\n", dataset.OnDevice(), dataset.DeviceBytes() / 1e6, dataset.UploadSeconds(), firstBatchSeconds);
-    std::cout << std::format("input rows max error {:.3e}, jitter max error {:.3e}, noise mean {:.2e} std {:.5f}, fp16 max relative error {:.2e}\n", rowsError, jitterWorst, noiseMean, noiseStd, halfError);
+    constexpr const char* PLACEMENTS[] = {"automatic", "device", "pinned host", "streamed"};
+    std::cout << std::format("dataset {} ({:.1f} MB on device, upload {:.3f} s), time to first batch {:.3f} s\n", PLACEMENTS[static_cast<int>(dataset.Placement())], dataset.DeviceBytes() / 1e6, dataset.UploadSeconds(), firstBatchSeconds);
+    std::cout << std::format("input rows max error {:.3e}, jitter max error {:.3e} over {} windows, noise mean {:.2e} std {:.5f}, fp16 max relative error {:.2e}\n", rowsError, jitterWorst, jitteredWindows, noiseMean, noiseStd, halfError);
+    std::cout << std::format("shuffled training batch staged in {:.2f} ms\n", stagingMilliseconds);
     checker.Expect(rowsError <= 1e-6, "gathered rows equal MFCC dequantisation + ConditioningEncoder + global and style rows");
-    checker.Expect(jitterWorst <= 2e-5, "timing jitter matches osu-lstm augTimingJitter");
+    checker.Expect(jitteredWindows == BATCH && jitterWorst <= 2e-5, "timing jitter matches osu-lstm augTimingJitter");
     checker.Expect(std::abs(noiseMean) < 2e-4 && std::abs(noiseStd - config::NOISE_SIGMA) < 5e-4, "noise is N(0, 0.01)");
     checker.Expect(halfError <= 1e-3, "fp16 inputs within half precision of fp32");
     return checker.Finish("batch inputs");

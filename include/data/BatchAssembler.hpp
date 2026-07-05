@@ -1,10 +1,13 @@
 #pragma once
 
 #include <data/DeviceDataset.hpp>
+#include <data/WindowStreamer.hpp>
 #include <gpu/DeviceBuffer.hpp>
 #include <kernels/Batch.hpp>
 
+#include <optional>
 #include <span>
+#include <vector>
 
 namespace osubilstm::data
 {
@@ -14,6 +17,7 @@ namespace osubilstm::data
         BatchAssembler(const DeviceDataset& dataset, const kernels::BatchLayout& layout, kernels::Precision precision, size_t maxWindows);
 
         void SetWindows(std::span<const kernels::WindowRef> windows, cudaStream_t stream);
+        void Prepare(int step, cudaStream_t stream);
         void Record(const int* deviceStep, const kernels::AugmentSettings& augment, cudaStream_t stream) const;
 
         int StepsPerEpoch() const { return windowCount / layout.Batch; }
@@ -42,5 +46,9 @@ namespace osubilstm::data
         gpu::DeviceBuffer<kernels::WindowState> states;
         gpu::DeviceBuffer<unsigned char> inputs;
         gpu::DeviceBuffer<kernels::FrameTarget> targets;
+        std::optional<WindowStreamer> streamer;
+        std::vector<kernels::WindowRef> stepWindows;
+
+        kernels::DatasetView view() const;
     };
 }

@@ -54,6 +54,7 @@ namespace osubilstm::kernels
         const pack::SetRecord* Sets = nullptr;
         const pack::MusicFrame* Music = nullptr;
         const pack::NoteSound* Sounds = nullptr;
+        int StreamedWindow = 0;
     };
 
     struct WindowRef
