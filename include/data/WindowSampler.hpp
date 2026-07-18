@@ -33,6 +33,7 @@ namespace osubilstm::data
         WindowSampler(const pack::PackReader& pack, const SamplerOptions& options);
 
         std::vector<kernels::WindowRef> NextEpoch();
+        std::vector<kernels::WindowRef> Epoch(uint32_t epoch);
 
         const std::vector<uint32_t>& Diffs() const { return diffs; }
 

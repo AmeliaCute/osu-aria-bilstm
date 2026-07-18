@@ -72,6 +72,9 @@ namespace osubilstm::model
         std::vector<float> Gradients() const;
         DeviceScalars Scalars() const;
         void ResetOptimizer();
+        std::vector<float> FirstMoment() const;
+        std::vector<float> SecondMoment() const;
+        void RestoreOptimizer(const std::vector<float>& first, const std::vector<float>& second, const DeviceScalars& values);
 
         void RecordForward(const void* inputs, bool training, cudaStream_t stream);
         void RecordLoss(const kernels::FrameTarget* targets, const kernels::WindowState* states, float positiveWeight, cudaStream_t stream);
@@ -85,6 +88,10 @@ namespace osubilstm::model
         int* StepCounter() const { return &scalars.Data()->Step; }
 
         const float* DeviceLogits() const { return activations.Logits; }
+
+        const float* DeviceHeadBias() const { return master.Data() + layout.HeadBias(); }
+
+        const float* DeviceWindowLosses() const { return activations.WindowLosses; }
 
         const ParameterLayout& Layout() const { return layout; }
 

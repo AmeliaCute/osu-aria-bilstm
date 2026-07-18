@@ -1,6 +1,7 @@
 #pragma once
 
 #include <core/Config.hpp>
+#include <core/Hash.hpp>
 #include <osu/Beatmap.hpp>
 #include <pack/NoteEncoder.hpp>
 #include <pack/PackWriter.hpp>
@@ -43,11 +44,10 @@ namespace osubilstm::tests
         return {static_cast<int8_t>(kiai ? 60 : -30), onset, onset, 20, 30, 40, 50, SYNTHETIC_REPEAT_CONFIDENCE};
     }
 
-    inline std::filesystem::path WriteSyntheticPack(const std::string& name)
+    inline pack::EncodedSet SyntheticSet(const std::string& name)
     {
-        const std::filesystem::path directory = std::filesystem::path(ScratchDirectory()) / name;
         pack::EncodedSet set;
-        set.Name = "1";
+        set.Name = name;
         set.FrameCount = SYNTHETIC_FRAMES;
         set.Mfcc.assign(static_cast<size_t>(SYNTHETIC_FRAMES) * config::N_MFCC, 0);
         set.Music.resize(SYNTHETIC_FRAMES);
@@ -57,8 +57,27 @@ namespace osubilstm::tests
         pack::EncodedDiff diff = pack::EncodeDiff(osu::ParseBeatmap(SyntheticMap()), SYNTHETIC_FRAMES);
         diff.Record.StarRating = SYNTHETIC_STARS;
         set.Diffs.push_back(std::move(diff));
+        return set;
+    }
+
+    inline std::filesystem::path WriteSyntheticPack(const std::string& name, int trainSets = 1, int validationSets = 0)
+    {
+        const std::filesystem::path directory = std::filesystem::path(ScratchDirectory()) / name;
         pack::PackWriter writer(directory, pack::MfccStatistics{});
-        writer.Append(set);
+        int train = 0;
+        int validation = 0;
+
+        for(int id = 1; train < trainSets || validation < validationSets; ++id)
+        {
+            const std::string setName = std::to_string(id);
+            const bool isValidation = IsValidationSet(setName.data(), setName.size());
+
+            if(isValidation ? validation >= validationSets : train >= trainSets) continue;
+
+            writer.Append(SyntheticSet(setName));
+            ++(isValidation ? validation : train);
+        }
+
         writer.Finish({}, 0);
         return directory;
     }

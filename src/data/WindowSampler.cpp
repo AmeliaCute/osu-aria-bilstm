@@ -9,6 +9,7 @@ namespace osubilstm::data
     namespace
     {
         constexpr uint32_t SUBSET_SEED = 7;
+        constexpr uint32_t EPOCH_SEED_STRIDE = 0x9E3779B9u;
 
         int third(float value, float low, float high)
         {
@@ -117,6 +118,12 @@ namespace osubilstm::data
         std::uniform_int_distribution<int> start(0, std::max(0, frames - options.Window));
 
         for(int k = 0; k < count; ++k) windows.push_back({diff, static_cast<uint32_t>(start(random))});
+    }
+
+    std::vector<kernels::WindowRef> WindowSampler::Epoch(uint32_t epoch)
+    {
+        random.seed(options.Seed + EPOCH_SEED_STRIDE * (epoch + 1));
+        return NextEpoch();
     }
 
     std::vector<kernels::WindowRef> WindowSampler::NextEpoch()

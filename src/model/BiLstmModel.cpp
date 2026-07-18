@@ -232,6 +232,29 @@ namespace osubilstm::model
         gpu::ThrowIfFailed(cudaMemset(secondMoment.Data(), 0, secondMoment.Bytes()), "clear second moment");
     }
 
+    std::vector<float> BiLstmModel::FirstMoment() const
+    {
+        std::vector<float> values;
+        download(values, firstMoment.Data(), layout.Count());
+        return values;
+    }
+
+    std::vector<float> BiLstmModel::SecondMoment() const
+    {
+        std::vector<float> values;
+        download(values, secondMoment.Data(), layout.Count());
+        return values;
+    }
+
+    void BiLstmModel::RestoreOptimizer(const std::vector<float>& first, const std::vector<float>& second, const DeviceScalars& values)
+    {
+        if(first.size() != layout.Count() || second.size() != layout.Count()) throw std::invalid_argument("optimizer moments differ from the layout");
+
+        gpu::ThrowIfFailed(cudaMemcpy(firstMoment.Data(), first.data(), firstMoment.Bytes(), cudaMemcpyHostToDevice), "restore first moment");
+        gpu::ThrowIfFailed(cudaMemcpy(secondMoment.Data(), second.data(), secondMoment.Bytes(), cudaMemcpyHostToDevice), "restore second moment");
+        gpu::ThrowIfFailed(cudaMemcpy(scalars.Data(), &values, sizeof(values), cudaMemcpyHostToDevice), "restore scalars");
+    }
+
     kernels::RecurrentView BiLstmModel::recurrentView(int layer, bool training) const
     {
         kernels::RecurrentView view;
