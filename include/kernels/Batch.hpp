@@ -113,7 +113,7 @@ namespace osubilstm::kernels
     {
         const WindowRef* Windows = nullptr;
         const int* Step = nullptr;
-        int WindowCount = 0;
+        const int* WindowCount = nullptr;
     };
 
     struct FrameTarget

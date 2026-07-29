@@ -88,7 +88,8 @@ namespace osubilstm::kernels
             if(window >= layout.Batch) return;
 
             const int step = source.Step ? *source.Step : 0;
-            const WindowRef reference = source.Windows[(static_cast<long long>(step) * layout.Batch + window) % source.WindowCount];
+            const long long count = *source.WindowCount > 0 ? *source.WindowCount : 1;
+            const WindowRef reference = source.Windows[(static_cast<long long>(step) * layout.Batch + window) % count];
             const pack::DiffRecord& diff = data.Diffs[reference.Diff];
             const pack::SetRecord& set = data.Sets[diff.Set];
             const int remaining = static_cast<int>(set.FrameCount) - static_cast<int>(reference.Start);

@@ -43,6 +43,8 @@ namespace osubilstm::data
         int windowCount = 0;
         gpu::DeviceBuffer<kernels::WindowRef> windows;
         gpu::PinnedBuffer<kernels::WindowRef> staging;
+        gpu::PinnedBuffer<int> stagedCount;
+        gpu::DeviceBuffer<int> deviceCount;
         gpu::DeviceBuffer<kernels::WindowState> states;
         gpu::DeviceBuffer<unsigned char> inputs;
         gpu::DeviceBuffer<kernels::FrameTarget> targets;
