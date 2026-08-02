@@ -83,6 +83,7 @@ endfunction()
 
 osubilstm_executable(pack_build apps/pack_build.cpp osubilstm_pack)
 osubilstm_executable(train apps/train.cpp osubilstm_train)
+osubilstm_executable(evaluate apps/evaluate.cpp osubilstm_train)
 osubilstm_executable(dataset_build apps/dataset_build.cpp osubilstm_fetch osubilstm_pack)
 
 file(GLOB boundary_headers CONFIGURE_DEPENDS

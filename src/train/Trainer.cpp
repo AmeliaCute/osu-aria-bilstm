@@ -77,6 +77,8 @@ namespace osubilstm::train
             }
         }
 
+        if(options.FullEpochs <= 0) return RunOutcome::Finished;
+
         if(full && full->State.Finished)
         {
             std::cout << "[full] already finished\n";
