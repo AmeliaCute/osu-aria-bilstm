@@ -142,7 +142,7 @@ namespace osubilstm::kernels
             {
                 const float probability = expf(logits[first + k] + bias[first + k] - largest) / sum;
                 const float target = (targets >> k) & 1ull ? 1.0f : 0.0f;
-                loss -= mask * target * logf(fmaxf(probability, EPSILON));
+                if(mask > 0.0f && target > 0.0f) loss -= mask * target * logf(fmaxf(probability, EPSILON));
                 sink.Put(first + k, active > 0.5f ? weight * (probability * sumTargets - target) * mask / active : 0.0f);
             }
 
@@ -155,10 +155,13 @@ namespace osubilstm::kernels
 
             for(int k = 0; k < count; ++k)
             {
-                const float probability = fminf(fmaxf(1.0f / (1.0f + expf(-(logits[first + k] + bias[first + k]))), EPSILON), 1.0f - EPSILON);
-                const float target = (targets >> k) & 1u ? 1.0f : 0.0f;
-                loss -= mask * (target * logf(probability) + (1.0f - target) * logf(1.0f - probability));
-                sink.Put(first + k, denominator > 0.5f ? weight * mask * (probability - target) / denominator : 0.0f);
+                const float logit = fminf(fmaxf(logits[first + k] + bias[first + k], -LOGIT_LIMIT), LOGIT_LIMIT);
+                const float probability = 1.0f / (1.0f + expf(-logit));
+                const bool positive = (targets >> k) & 1u;
+
+                if(mask > 0.0f) loss += mask * (positive ? softplus(-logit) : softplus(logit));
+
+                sink.Put(first + k, denominator > 0.5f ? weight * mask * (probability - (positive ? 1.0f : 0.0f)) / denominator : 0.0f);
             }
 
             return denominator > 0.5f ? loss : 0.0f;
@@ -217,7 +220,7 @@ namespace osubilstm::kernels
                 const float probability = expf(logits[first + k] + bias[first + k] - largest) / sum;
                 const int distance = abs(k - center);
                 const float share = distance == 0 ? centerShare : (distance == 1 ? neighbourShare : 0.0f);
-                loss -= mask * share * logf(fmaxf(probability, EPSILON));
+                if(mask > 0.0f && share > 0.0f) loss -= mask * share * logf(fmaxf(probability, EPSILON));
                 sink.Put(first + k, active > 0.5f ? weight * mask * (probability - share) / active : 0.0f);
             }
 

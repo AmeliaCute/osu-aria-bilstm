@@ -4,6 +4,7 @@
 #include <kernels/Loss.hpp>
 #include <tests/TestSupport.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <iostream>
@@ -195,6 +196,16 @@ int main()
         std::cout << std::format("{:>18}: gradient norm {:.3e}, relative error {:.2e}\n", REGIONS[r].Name, std::sqrt(referenceSquares[r]), relative);
         checker.Expect(referenceSquares[r] > 0.0 && relative < 2e-2, std::format("{} gradient matches finite differences", REGIONS[r].Name));
     }
+
+    for(size_t i = 0; i < problem.Logits.size(); ++i) problem.Logits[i] = (i % 3 == 0 ? 40.0f : (i % 3 == 1 ? -40.0f : problem.Logits[i]));
+
+    std::vector<float> saturatedGradient;
+    std::vector<float> saturatedTerms;
+    const double saturated = problem.Evaluate(&saturatedGradient, &saturatedTerms);
+    const bool termsFinite = std::ranges::all_of(saturatedTerms, [](float value) { return std::isfinite(value); });
+    const bool gradientsFinite = std::ranges::all_of(saturatedGradient, [](float value) { return std::isfinite(value); });
+    std::cout << std::format("saturated logits (+-40): total {:.3f}, terms finite {}, gradients finite {}\n", saturated, termsFinite, gradientsFinite);
+    checker.Expect(std::isfinite(saturated) && termsFinite && gradientsFinite, "saturated logits keep every loss term and gradient finite");
 
     const float drafted = terms[kernels::LOSS_TERMS + kernels::LOSS_BEAT] + terms[kernels::LOSS_TERMS + kernels::LOSS_TEMPO] + terms[kernels::LOSS_TERMS + kernels::LOSS_DENSITY];
     checker.Expect(drafted == 0.0f, "a drafted window with visible timing trains no tempo, beat or density head");
