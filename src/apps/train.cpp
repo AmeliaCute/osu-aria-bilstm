@@ -12,7 +12,7 @@ namespace
 {
     using namespace osubilstm;
 
-    constexpr std::string_view USAGE = "train --pack <pack dir> --run <run dir> [--rhythm-epochs N] [--epochs N] [--batch N] [--window N] [--lr X] [--rhythm-lr X] [--weight-decay X] [--validation-windows N] [--log-every N] [--save-minutes N] [--patience N] [--max-diffs N] [--seed N] [--no-style-balance] [--residency auto|device|host|stream]\n";
+    constexpr std::string_view USAGE = "train --pack <pack dir> --run <run dir> [--rhythm-epochs N] [--epochs N] [--batch N] [--window N] [--lr X] [--rhythm-lr X] [--weight-decay X] [--clip X] [--warmup N] [--init <checkpoint>] [--validation-windows N] [--log-every N] [--save-minutes N] [--patience N] [--max-diffs N] [--seed N] [--no-style-balance] [--residency auto|device|host|stream]\n";
 
     std::atomic<bool> stopRequested{false};
 
@@ -48,6 +48,9 @@ namespace
             else if(argument == "--lr" && hasValue) options.FullLearningRate = std::stof(argv[++i]);
             else if(argument == "--rhythm-lr" && hasValue) options.RhythmLearningRate = std::stof(argv[++i]);
             else if(argument == "--weight-decay" && hasValue) options.WeightDecay = std::stof(argv[++i]);
+            else if(argument == "--clip" && hasValue) options.ClipNorm = std::stof(argv[++i]);
+            else if(argument == "--warmup" && hasValue) options.WarmupSteps = std::max(1, std::stoi(argv[++i]));
+            else if(argument == "--init" && hasValue) options.InitCheckpoint = argv[++i];
             else if(argument == "--validation-windows" && hasValue) options.ValidationWindows = std::stoi(argv[++i]);
             else if(argument == "--log-every" && hasValue) options.LogEvery = std::max(1, std::stoi(argv[++i]));
             else if(argument == "--save-minutes" && hasValue) options.SaveMinutes = std::stoi(argv[++i]);

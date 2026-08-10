@@ -96,6 +96,8 @@ namespace osubilstm::train
         result.Optimizer.PeakLearningRate = stage == Stage::Rhythm ? options.RhythmLearningRate : options.FullLearningRate;
         result.Optimizer.TotalSteps = std::max(1, epochs * stepsPerEpoch);
         result.Optimizer.WeightDecay = stage == Stage::Full ? options.WeightDecay : 0.0f;
+        result.Optimizer.ClipNorm = options.ClipNorm;
+        result.Optimizer.WarmupSteps = options.WarmupSteps;
         return result;
     }
 

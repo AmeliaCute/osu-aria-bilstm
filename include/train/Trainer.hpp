@@ -13,6 +13,7 @@ namespace osubilstm::train
     {
         std::filesystem::path PackDirectory;
         std::filesystem::path RunDirectory;
+        std::filesystem::path InitCheckpoint;
         int RhythmEpochs = 3;
         int FullEpochs = 20;
         int Batch = config::BATCH_SIZE;
@@ -20,6 +21,8 @@ namespace osubilstm::train
         float RhythmLearningRate = static_cast<float>(config::LEARNING_RATE);
         float FullLearningRate = static_cast<float>(config::LEARNING_RATE);
         float WeightDecay = static_cast<float>(config::WEIGHT_DECAY);
+        float ClipNorm = static_cast<float>(config::GRAD_CLIP);
+        int WarmupSteps = config::WARMUP_STEPS;
         int ValidationWindows = 4096;
         int LogEvery = 200;
         int SaveMinutes = 15;

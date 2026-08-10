@@ -36,13 +36,25 @@ namespace osubilstm::train
 
         std::vector<float> fullStart(const TrainOptions& options)
         {
+            const model::ParameterLayout fullLayout(model::FullModelShape());
+
+            if(!options.InitCheckpoint.empty())
+            {
+                const Checkpoint initial = LoadCheckpoint(options.InitCheckpoint);
+                std::cout << std::format("[full] starting from {}\n", options.InitCheckpoint.string());
+
+                if(initial.Shape.OutputRows == fullLayout.Shape().OutputRows && initial.Parameters.size() == fullLayout.Count()) return initial.Parameters;
+
+                return model::WidenParameters(model::ParameterLayout(initial.Shape), initial.Parameters, fullLayout, options.Seed);
+            }
+
             const std::filesystem::path rhythmBest = options.RunDirectory / "rhythm_best.ckpt";
 
             if(!std::filesystem::exists(rhythmBest)) return freshParameters(model::FullModelShape(), options.Seed);
 
             std::cout << std::format("[full] widening {} into the full model\n", rhythmBest.string());
             const Checkpoint rhythm = LoadCheckpoint(rhythmBest);
-            return model::WidenParameters(model::ParameterLayout(rhythm.Shape), rhythm.Parameters, model::ParameterLayout(model::FullModelShape()), options.Seed);
+            return model::WidenParameters(model::ParameterLayout(rhythm.Shape), rhythm.Parameters, fullLayout, options.Seed);
         }
 
         void describe(const pack::PackReader& pack, const data::DeviceDataset& dataset)
