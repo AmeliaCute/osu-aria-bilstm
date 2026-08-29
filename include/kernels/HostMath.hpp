@@ -17,5 +17,6 @@ namespace osubilstm::kernels
     double FrameTimeMsHost(int frame);
     void ConditioningRowsHost(const pack::TimingRecord* records, int count, const pack::DiffRecord& diff, int frame, float* rows);
     void ShapePrototypeSignatures(float* signatures);
+    void ShapePrototypeControls(float* controls);
     HostNote DecodeNoteHost(const pack::NoteEvent& event, const pack::SliderGeometry* geometry);
 }
