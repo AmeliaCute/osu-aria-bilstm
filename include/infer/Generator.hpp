@@ -23,6 +23,10 @@ namespace osubilstm::infer
         std::optional<double> HpDrainRate;
         std::optional<double> SliderMultiplier;
         std::optional<double> Density;
+        std::optional<double> SliderShare;
+        std::optional<double> TripletShare;
+        std::optional<double> StreamShare;
+        std::optional<double> SpacingPx;
         std::optional<double> Bpm;
         std::optional<double> OffsetMs;
         double Creativity = 0.5;

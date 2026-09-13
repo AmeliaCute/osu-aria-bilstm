@@ -8,7 +8,7 @@ namespace
 {
     using namespace osubilstm;
 
-    constexpr std::string_view USAGE = "generate --audio <song.mp3|ogg|wav> --checkpoint <full_best.ckpt> --stars X [--output <dir>] [--pack <pack dir>] [--title T] [--artist A] [--creator C] [--version V] [--bpm X] [--offset MS] [--cs X] [--ar X] [--od X] [--hp X] [--slider-multiplier X] [--density X] [--creativity 0..1] [--review-rounds N] [--candidates N] [--batch N] [--seed N] [--no-osz]\n";
+    constexpr std::string_view USAGE = "generate --audio <song.mp3|ogg|wav> --checkpoint <full_best.ckpt> --stars X [--output <dir>] [--pack <pack dir>] [--title T] [--artist A] [--creator C] [--version V] [--bpm X] [--offset MS] [--cs X] [--ar X] [--od X] [--hp X] [--slider-multiplier X] [--density X] [--sliders 0..1] [--triplets 0..1] [--streams 0..1] [--spacing PX] [--creativity 0..1] [--review-rounds N] [--candidates N] [--batch N] [--seed N] [--no-osz]\n";
 
     bool parseValue(std::string_view argument, int argc, char** argv, int& i, infer::GenerateOptions& options)
     {
@@ -33,6 +33,10 @@ namespace
         else if(argument == "--hp") options.HpDrainRate = std::stod(value);
         else if(argument == "--slider-multiplier") options.SliderMultiplier = std::stod(value);
         else if(argument == "--density") options.Density = std::stod(value);
+        else if(argument == "--sliders") options.SliderShare = std::clamp(std::stod(value), 0.0, 1.0);
+        else if(argument == "--triplets") options.TripletShare = std::clamp(std::stod(value), 0.0, 1.0);
+        else if(argument == "--streams") options.StreamShare = std::clamp(std::stod(value), 0.0, 1.0);
+        else if(argument == "--spacing") options.SpacingPx = std::max(0.0, std::stod(value));
         else if(argument == "--creativity") options.Creativity = std::clamp(std::stod(value), 0.0, 1.0);
         else if(argument == "--review-rounds") options.ReviewRounds = std::max(0, std::stoi(value));
         else if(argument == "--candidates") options.Candidates = std::max(1, std::stoi(value));

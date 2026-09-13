@@ -50,7 +50,12 @@ namespace osubilstm::infer
                 : options(generateOptions), log(progress), pack(generateOptions.PackDirectory), prior(PriorForStars(pack, generateOptions.Stars)), song(LoadSong(generateOptions.AudioPath, pack.Statistics())), predictor(generateOptions.CheckpointPath, song, generateOptions.Batch), random(generateOptions.Seed)
             {
                 density = options.Density.value_or(prior.Density);
-                log(std::format("[song] {} : {:.1f} s, {} frames; prior from {} difficulties near {:.2f} stars (density {:.2f} notes/beat)", song.AudioPath.filename().string(), song.DurationMs() / 1000.0, song.Frames, prior.Samples, options.Stars, density));
+                prior.Style[config::STYLE_SLIDERS] = static_cast<float>(options.SliderShare.value_or(prior.Style[config::STYLE_SLIDERS]));
+                prior.Style[config::STYLE_TRIPLETS] = static_cast<float>(options.TripletShare.value_or(prior.Style[config::STYLE_TRIPLETS]));
+                prior.Style[config::STYLE_STREAMS] = static_cast<float>(options.StreamShare.value_or(prior.Style[config::STYLE_STREAMS]));
+                prior.Style[config::STYLE_SPACING] = static_cast<float>(options.SpacingPx ? *options.SpacingPx / config::STYLE_SPACING_PX : prior.Style[config::STYLE_SPACING]);
+                log(std::format("[song] {} : {:.1f} s, {} frames; prior from {} difficulties near {:.2f} stars", song.AudioPath.filename().string(), song.DurationMs() / 1000.0, song.Frames, prior.Samples, options.Stars));
+                log(std::format("[style] density {:.2f} notes/beat, sliders {:.0f} %, triplets {:.0f} %, streams {:.0f} %, spacing {:.0f} px", density, 100.0 * prior.Style[config::STYLE_SLIDERS], 100.0 * prior.Style[config::STYLE_TRIPLETS], 100.0 * prior.Style[config::STYLE_STREAMS], prior.Style[config::STYLE_SPACING] * config::STYLE_SPACING_PX));
             }
 
             GenerateReport Run()
