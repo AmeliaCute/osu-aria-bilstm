@@ -36,7 +36,7 @@ namespace osubilstm::infer
         const train::Checkpoint checkpoint = train::LoadCheckpoint(checkpointPath);
         shape = checkpoint.Shape;
 
-        if(shape.OutputRows < config::OUT_FULL_SIZE) throw std::runtime_error("generation needs a full-model checkpoint (full_best.ckpt)");
+        if(shape.OutputRows < config::OUT_STAGE_B_SIZE) throw std::runtime_error("generation needs a full-model checkpoint (full_best.ckpt)");
 
         model::ModelOptions options;
         options.Shape = shape;
@@ -110,6 +110,7 @@ namespace osubilstm::infer
         augment.ForceDraft = mode.Draft ? 1 : 0;
         augment.ForceContext = mode.Draft ? 1 : 0;
         augment.ForceTimingHidden = mode.TimingHidden ? 1 : 0;
+        augment.ForceKnobsHidden = mode.KnobsHidden && PredictsKnobs() ? 1 : 0;
         const kernels::StepSource source{windowTable.Data(), counters.Data(), counters.Data() + 1};
         kernels::LaunchWindowSetup(view, source, layout(), augment, states.Data(), stream.Get());
         std::vector<kernels::WindowState> windowStates(static_cast<size_t>(batch));

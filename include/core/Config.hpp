@@ -40,7 +40,9 @@ namespace osubilstm::config
     inline constexpr int STAR_ROW = MUSIC_ROW + N_MUSIC;
     inline constexpr int N_DRAFT = 16;
     inline constexpr int DRAFT_ROW = STAR_ROW + N_STAR;
-    inline constexpr int FULL_INPUT_SIZE = DRAFT_ROW + N_DRAFT;
+    inline constexpr int KNOB_KNOWN_ROW = DRAFT_ROW + N_DRAFT;
+    inline constexpr int FULL_INPUT_SIZE = KNOB_KNOWN_ROW + 1;
+    inline constexpr double KNOB_HIDDEN_PROB = 0.3;
     inline constexpr double STAR_SCALE = 10.0;
     inline constexpr double STAR_HIDDEN_PROB = 0.15;
     inline constexpr int N_TEMPO_CLASSES = 48;
@@ -117,7 +119,11 @@ namespace osubilstm::config
     inline constexpr int OUT_SAMPLE_INDEX = OUT_VOLUME + N_VOLUME_CLASSES;
     inline constexpr int OUT_BODY_ADD = OUT_SAMPLE_INDEX + N_SAMPLE_INDEX_CLASSES;
     inline constexpr int OUT_EDGE_ADD = OUT_BODY_ADD + N_ADDITIONS;
-    inline constexpr int OUT_FULL_SIZE = OUT_EDGE_ADD + N_ADDITIONS;
+    inline constexpr int OUT_STAGE_B_SIZE = OUT_EDGE_ADD + N_ADDITIONS;
+    inline constexpr int N_KNOBS = 1 + N_STYLE;
+    inline constexpr int OUT_KNOBS = OUT_STAGE_B_SIZE;
+    inline constexpr int N_KNOB_BINS = 8;
+    inline constexpr int OUT_FULL_SIZE = OUT_KNOBS + N_KNOBS * N_KNOB_BINS;
 
     inline constexpr double ALPHA = 0.60;
     inline constexpr double BETA = 0.20;
@@ -139,6 +145,7 @@ namespace osubilstm::config
     inline constexpr double VOLUME_W = 0.03;
     inline constexpr double SAMPLE_INDEX_W = 0.02;
     inline constexpr double SLIDER_SOUND_W = 0.05;
+    inline constexpr double KNOB_W = 0.10;
     inline constexpr double BEAT_POS_WEIGHT = 8.0;
     inline constexpr double LOCAL_DENSITY_MAX = 8.0;
     inline constexpr double TARGET_WIDEN = 0.25;

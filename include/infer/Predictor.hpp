@@ -28,6 +28,7 @@ namespace osubilstm::infer
     {
         bool TimingHidden = false;
         bool Draft = false;
+        bool KnobsHidden = false;
     };
 
     class FrameOutputs
@@ -60,6 +61,8 @@ namespace osubilstm::infer
         FrameOutputs RunSong(const pack::EncodedDiff& diff, const PassMode& mode, float keepGeometry);
 
         int Rows() const { return shape.OutputRows; }
+
+        bool PredictsKnobs() const { return shape.OutputRows >= config::OUT_FULL_SIZE; }
 
         int Window() const { return config::WINDOW_SIZE; }
 
