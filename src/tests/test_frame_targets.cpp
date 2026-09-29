@@ -79,6 +79,15 @@ int main()
     }
 
     std::cout << std::format("beats {} (errors {}), downbeat errors {}, kiai errors {}, notes {}, other errors {}\n", beats, beatErrors, downbeatErrors, kiaiErrors, notes, otherErrors);
+    kernels::AugmentSettings hideKnobs;
+    hideKnobs.ForceKnobsHidden = 1;
+    assembler.Record(step.Data(), hideKnobs, stream.Get());
+    stream.Synchronize();
+    std::vector<float> hiddenInputs(inputs.size());
+    gpu::ThrowIfFailed(cudaMemcpy(hiddenInputs.data(), assembler.Inputs(), hiddenInputs.size() * sizeof(float), cudaMemcpyDeviceToHost), "hidden inputs");
+    const float* visibleColumn = inputs.data();
+    const float* hiddenColumn = hiddenInputs.data();
+    checker.Expect(visibleColumn[config::KNOB_KNOWN_ROW] == 1.0f && visibleColumn[config::DENSITY_ROW] > 0.0f && hiddenColumn[config::KNOB_KNOWN_ROW] == 0.0f && hiddenColumn[config::DENSITY_ROW] == 0.0f && hiddenColumn[config::STYLE_ROW] == 0.0f, "hidden knobs clear the density and style rows and the known flag");
     checker.Expect(beats > 80 && beatErrors == 0 && downbeatErrors == 0, "beat and downbeat targets follow the red line");
     checker.Expect(kiaiErrors == 0, "kiai targets follow the green line");
     checker.Expect(notes > 80 && otherErrors == 0, "tempo class, density, sound targets, music rows and star rows");

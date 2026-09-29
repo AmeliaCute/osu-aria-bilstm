@@ -26,6 +26,7 @@ namespace osubilstm::kernels
     inline constexpr uint32_t WINDOW_TIMING_HIDDEN = 256;
     inline constexpr uint32_t WINDOW_FIX = 512;
     inline constexpr uint32_t WINDOW_TRAIN_KNOWN = 1024;
+    inline constexpr uint32_t WINDOW_KNOBS_HIDDEN = 2048;
 
     inline constexpr uint8_t FRAME_BEAT = 1;
     inline constexpr uint8_t FRAME_DOWNBEAT = 2;
@@ -78,6 +79,7 @@ namespace osubilstm::kernels
         float KeepGeometry;
         uint32_t SpanStart;
         uint32_t SpanEnd;
+        float Knobs[config::N_KNOBS];
         uint64_t Seed;
     };
 
@@ -88,6 +90,7 @@ namespace osubilstm::kernels
         int ForceContext = 1;
         int ForceTimingHidden = 0;
         int TrainKnownNotes = 0;
+        int ForceKnobsHidden = 0;
         float NoiseProbability = static_cast<float>(config::NOISE_PROB);
         float NoiseSigma = config::NOISE_SIGMA;
         float MirrorProbability = static_cast<float>(config::MIRROR_PROB);
@@ -98,6 +101,7 @@ namespace osubilstm::kernels
         float StarHiddenProbability = static_cast<float>(config::STAR_HIDDEN_PROB);
         float TimingHiddenProbability = static_cast<float>(config::TIMING_HIDDEN_PROB);
         float FixProbability = static_cast<float>(config::FIX_MODE_PROB);
+        float KnobHiddenProbability = static_cast<float>(config::KNOB_HIDDEN_PROB);
         uint64_t Seed = 0;
     };
 

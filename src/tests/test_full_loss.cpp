@@ -20,7 +20,7 @@ namespace
     constexpr float STEP = 1e-1f;
     constexpr float POSITIVE_WEIGHT = 12.0f;
     constexpr int RANDOM_PROBES = 1500;
-    constexpr uint32_t WINDOW_FLAGS[BATCH] = {kernels::WINDOW_TIMING_HIDDEN, kernels::WINDOW_DRAFT | kernels::WINDOW_CONTEXT, kernels::WINDOW_TIMING_HIDDEN | kernels::WINDOW_CONTEXT};
+    constexpr uint32_t WINDOW_FLAGS[BATCH] = {kernels::WINDOW_TIMING_HIDDEN | kernels::WINDOW_KNOBS_HIDDEN, kernels::WINDOW_DRAFT | kernels::WINDOW_CONTEXT, kernels::WINDOW_TIMING_HIDDEN | kernels::WINDOW_CONTEXT};
 
     struct Region
     {
@@ -29,7 +29,7 @@ namespace
         int Count;
     };
 
-    constexpr Region REGIONS[] = {{"note", config::OUT_NOTE, 1}, {"type", config::OUT_TYPE, 3}, {"distance", config::OUT_DIST, config::N_DIST_BINS}, {"angle", config::OUT_ANGLE, config::N_ANGLE_BINS}, {"slider direction", config::OUT_SDIR, config::N_ANGLE_BINS}, {"slider length", config::OUT_SLEN, config::N_DIST_BINS}, {"shape", config::OUT_SHAPE, config::N_SHAPE + 1}, {"shape class", config::OUT_SHAPECLS, config::N_SHAPE_CLASSES}, {"hitsounds", config::OUT_NC, config::OUT_SIZE - config::OUT_NC}, {"beat", config::OUT_BEAT, 3}, {"tempo", config::OUT_TEMPO, config::N_TEMPO_CLASSES}, {"density", config::OUT_DENSITY, 1}, {"volume and index", config::OUT_VOLUME, config::N_VOLUME_CLASSES + config::N_SAMPLE_INDEX_CLASSES}, {"slider sounds", config::OUT_BODY_ADD, 2 * config::N_ADDITIONS}};
+    constexpr Region REGIONS[] = {{"note", config::OUT_NOTE, 1}, {"type", config::OUT_TYPE, 3}, {"distance", config::OUT_DIST, config::N_DIST_BINS}, {"angle", config::OUT_ANGLE, config::N_ANGLE_BINS}, {"slider direction", config::OUT_SDIR, config::N_ANGLE_BINS}, {"slider length", config::OUT_SLEN, config::N_DIST_BINS}, {"shape", config::OUT_SHAPE, config::N_SHAPE + 1}, {"shape class", config::OUT_SHAPECLS, config::N_SHAPE_CLASSES}, {"hitsounds", config::OUT_NC, config::OUT_SIZE - config::OUT_NC}, {"beat", config::OUT_BEAT, 3}, {"tempo", config::OUT_TEMPO, config::N_TEMPO_CLASSES}, {"density", config::OUT_DENSITY, 1}, {"volume and index", config::OUT_VOLUME, config::N_VOLUME_CLASSES + config::N_SAMPLE_INDEX_CLASSES}, {"slider sounds", config::OUT_BODY_ADD, 2 * config::N_ADDITIONS}, {"knobs", config::OUT_KNOBS, config::N_KNOBS * config::N_KNOB_BINS}};
 
     kernels::FrameTarget randomTarget(std::mt19937& random)
     {
@@ -89,7 +89,12 @@ namespace
 
             std::vector<kernels::WindowState> windows(BATCH);
 
-            for(int b = 0; b < BATCH; ++b) windows[b].Flags = WINDOW_FLAGS[b];
+            for(int b = 0; b < BATCH; ++b)
+            {
+                windows[b].Flags = WINDOW_FLAGS[b];
+
+                for(float& knob : windows[b].Knobs) knob = std::uniform_real_distribution<float>(0.0f, 1.0f)(random);
+            }
 
             gpu::ThrowIfFailed(cudaMemcpy(bias.Data(), biases.data(), bias.Bytes(), cudaMemcpyHostToDevice), "bias");
             gpu::ThrowIfFailed(cudaMemcpy(targets.Data(), frames.data(), targets.Bytes(), cudaMemcpyHostToDevice), "targets");

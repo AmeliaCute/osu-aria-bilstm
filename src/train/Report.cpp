@@ -13,7 +13,7 @@ namespace osubilstm::train
         };
 
         constexpr TermName RHYTHM_TERMS[] = {{kernels::LOSS_TOTAL, "loss"}};
-        constexpr TermName FULL_TERMS[] = {{kernels::LOSS_TOTAL, "loss"}, {kernels::LOSS_BCE, "onset"}, {kernels::LOSS_TYPE, "type"}, {kernels::LOSS_DIST, "dist"}, {kernels::LOSS_ANGLE, "angle"}, {kernels::LOSS_SHAPE_CLASS, "shape"}, {kernels::LOSS_ADDITIONS, "hs"}, {kernels::LOSS_BEAT, "beat"}, {kernels::LOSS_TEMPO, "tempo"}, {kernels::LOSS_KIAI, "kiai"}, {kernels::LOSS_DENSITY, "density"}, {kernels::LOSS_VOLUME, "volume"}};
+        constexpr TermName FULL_TERMS[] = {{kernels::LOSS_TOTAL, "loss"}, {kernels::LOSS_BCE, "onset"}, {kernels::LOSS_TYPE, "type"}, {kernels::LOSS_DIST, "dist"}, {kernels::LOSS_ANGLE, "angle"}, {kernels::LOSS_SHAPE_CLASS, "shape"}, {kernels::LOSS_ADDITIONS, "hs"}, {kernels::LOSS_BEAT, "beat"}, {kernels::LOSS_TEMPO, "tempo"}, {kernels::LOSS_KIAI, "kiai"}, {kernels::LOSS_DENSITY, "density"}, {kernels::LOSS_VOLUME, "volume"}, {kernels::LOSS_KNOBS, "knobs"}};
 
         double ratio(double numerator, double denominator)
         {

@@ -25,10 +25,11 @@ namespace osubilstm::kernels
             COUNT_UNTIMED_VALID,
             COUNT_DENSITY,
             COUNT_SLIDER_SOUND,
+            COUNT_KNOB,
             COUNTS
         };
 
-        __constant__ float termWeights[LOSS_TERMS] = {0.0f, 0.0f, static_cast<float>(config::BETA), static_cast<float>(config::GAMMA), static_cast<float>(config::ANGLE_W), static_cast<float>(config::SDIR_W), static_cast<float>(config::SLEN_W), static_cast<float>(config::DELTA), static_cast<float>(config::DELTA), static_cast<float>(config::SHAPECLS_W), static_cast<float>(config::NC_W), static_cast<float>(config::ADD_W), static_cast<float>(config::SSET_W), static_cast<float>(config::SSET_W), static_cast<float>(config::BEAT_W), static_cast<float>(config::DOWNBEAT_W), static_cast<float>(config::KIAI_W), static_cast<float>(config::TEMPO_W), static_cast<float>(config::LOCAL_DENSITY_W), static_cast<float>(config::VOLUME_W), static_cast<float>(config::SAMPLE_INDEX_W), static_cast<float>(config::SLIDER_SOUND_W)};
+        __constant__ float termWeights[LOSS_TERMS] = {0.0f, 0.0f, static_cast<float>(config::BETA), static_cast<float>(config::GAMMA), static_cast<float>(config::ANGLE_W), static_cast<float>(config::SDIR_W), static_cast<float>(config::SLEN_W), static_cast<float>(config::DELTA), static_cast<float>(config::DELTA), static_cast<float>(config::SHAPECLS_W), static_cast<float>(config::NC_W), static_cast<float>(config::ADD_W), static_cast<float>(config::SSET_W), static_cast<float>(config::SSET_W), static_cast<float>(config::BEAT_W), static_cast<float>(config::DOWNBEAT_W), static_cast<float>(config::KIAI_W), static_cast<float>(config::TEMPO_W), static_cast<float>(config::LOCAL_DENSITY_W), static_cast<float>(config::VOLUME_W), static_cast<float>(config::SAMPLE_INDEX_W), static_cast<float>(config::SLIDER_SOUND_W), static_cast<float>(config::KNOB_W)};
 
         struct Masks
         {
@@ -43,6 +44,7 @@ namespace osubilstm::kernels
             float UntimedValid;
             float Density;
             float SliderSound;
+            float Knob;
         };
 
         struct Totals
@@ -95,6 +97,7 @@ namespace osubilstm::kernels
             masks.UntimedValid = unit(timingHidden && valid);
             masks.Density = unit(valid && !(windowFlags & WINDOW_DRAFT));
             masks.SliderSound = unit(hitsound && (target.Flags & TARGET_PRIMARY_SLIDER));
+            masks.Knob = unit(valid && (windowFlags & WINDOW_KNOBS_HIDDEN) && !(windowFlags & WINDOW_DRAFT));
             return masks;
         }
 
@@ -197,34 +200,58 @@ namespace osubilstm::kernels
             return present ? 1ull << index : 0ull;
         }
 
-        __device__ float tempoTerm(const float* logits, const float* bias, const FrameTarget& target, float mask, float active, const GradientSink& sink)
+        __device__ float softTargetTerm(const float* logits, const float* bias, int first, int count, const float* shares, float mask, float active, float weight, const GradientSink& sink)
         {
-            const int first = config::OUT_TEMPO;
-            const int center = target.TempoClass;
-            const float neighbourShare = static_cast<float>(config::TEMPO_NEIGHBOUR_SHARE);
-            const float sides = (center > 0 ? 1.0f : 0.0f) + (center + 1 < config::N_TEMPO_CLASSES ? 1.0f : 0.0f);
-            const float centerShare = 1.0f - neighbourShare * sides;
-            const float weight = static_cast<float>(config::TEMPO_W);
             float largest = -3.4e38f;
 
-            for(int k = 0; k < config::N_TEMPO_CLASSES; ++k) largest = fmaxf(largest, logits[first + k] + bias[first + k]);
+            for(int k = 0; k < count; ++k) largest = fmaxf(largest, logits[first + k] + bias[first + k]);
 
             float sum = 0.0f;
 
-            for(int k = 0; k < config::N_TEMPO_CLASSES; ++k) sum += expf(logits[first + k] + bias[first + k] - largest);
+            for(int k = 0; k < count; ++k) sum += expf(logits[first + k] + bias[first + k] - largest);
 
             float loss = 0.0f;
 
-            for(int k = 0; k < config::N_TEMPO_CLASSES; ++k)
+            for(int k = 0; k < count; ++k)
             {
                 const float probability = expf(logits[first + k] + bias[first + k] - largest) / sum;
-                const int distance = abs(k - center);
-                const float share = distance == 0 ? centerShare : (distance == 1 ? neighbourShare : 0.0f);
-                if(mask > 0.0f && share > 0.0f) loss -= mask * share * logf(fmaxf(probability, EPSILON));
-                sink.Put(first + k, active > 0.5f ? weight * mask * (probability - share) / active : 0.0f);
+
+                if(mask > 0.0f && shares[k] > 0.0f) loss -= mask * shares[k] * logf(fmaxf(probability, EPSILON));
+
+                sink.Put(first + k, active > 0.5f ? weight * mask * (probability - shares[k]) / active : 0.0f);
             }
 
             return active > 0.5f ? loss : 0.0f;
+        }
+
+        __device__ float tempoTerm(const float* logits, const float* bias, const FrameTarget& target, float mask, float active, const GradientSink& sink)
+        {
+            const int center = target.TempoClass;
+            const float neighbourShare = static_cast<float>(config::TEMPO_NEIGHBOUR_SHARE);
+            const float sides = (center > 0 ? 1.0f : 0.0f) + (center + 1 < config::N_TEMPO_CLASSES ? 1.0f : 0.0f);
+            float shares[config::N_TEMPO_CLASSES];
+
+            for(int k = 0; k < config::N_TEMPO_CLASSES; ++k) shares[k] = k == center ? 1.0f - neighbourShare * sides : (abs(k - center) == 1 ? neighbourShare : 0.0f);
+
+            return softTargetTerm(logits, bias, config::OUT_TEMPO, config::N_TEMPO_CLASSES, shares, mask, active, static_cast<float>(config::TEMPO_W), sink);
+        }
+
+        __device__ float knobTerms(const float* logits, const float* bias, const WindowState& state, float mask, float active, const GradientSink& sink)
+        {
+            float loss = 0.0f;
+
+            for(int knob = 0; knob < config::N_KNOBS; ++knob)
+            {
+                const float position = fminf(fmaxf(state.Knobs[knob], 0.0f), 1.0f) * (config::N_KNOB_BINS - 1);
+                const int lower = min(static_cast<int>(position), config::N_KNOB_BINS - 2);
+                const float upperShare = position - static_cast<float>(lower);
+                float shares[config::N_KNOB_BINS] = {};
+                shares[lower] = 1.0f - upperShare;
+                shares[lower + 1] = upperShare;
+                loss += softTargetTerm(logits, bias, config::OUT_KNOBS + knob * config::N_KNOB_BINS, config::N_KNOB_BINS, shares, mask, active, static_cast<float>(config::KNOB_W), sink);
+            }
+
+            return loss;
         }
 
         __device__ void fullTerms(const float* logits, const float* bias, const FrameTarget& target, const Masks& masks, const float* counts, const GradientSink& sink, float* terms)
@@ -282,6 +309,7 @@ namespace osubilstm::kernels
                 local[COUNT_UNTIMED_VALID] += masks.UntimedValid;
                 local[COUNT_DENSITY] += masks.Density;
                 local[COUNT_SLIDER_SOUND] += masks.SliderSound;
+                local[COUNT_KNOB] += masks.Knob;
             }
 
             for(int k = 0; k < COUNTS; ++k) atomicAdd(&totals.Counts[k], local[k]);
@@ -314,6 +342,7 @@ namespace osubilstm::kernels
                 case LOSS_KIAI: return counts[COUNT_UNTIMED_VALID];
                 case LOSS_DENSITY: return counts[COUNT_DENSITY];
                 case LOSS_SLIDER_SOUNDS: return counts[COUNT_SLIDER_SOUND] * SLIDER_SOUND_ROWS;
+                case LOSS_KNOBS: return counts[COUNT_KNOB];
                 default: return 1.0f;
             }
         }
@@ -324,7 +353,7 @@ namespace osubilstm::kernels
 
             if(threadIdx.x != 0) return;
 
-            const int lastTerm = view.Mode == LossMode::Rhythm ? LOSS_BCE : (view.OutputRows >= config::OUT_FULL_SIZE ? LOSS_TERMS - 1 : LOSS_ADDITION_SET);
+            const int lastTerm = view.Mode == LossMode::Rhythm ? LOSS_BCE : (view.OutputRows >= config::OUT_FULL_SIZE ? LOSS_KNOBS : (view.OutputRows >= config::OUT_STAGE_B_SIZE ? LOSS_SLIDER_SOUNDS : LOSS_ADDITION_SET));
             float* losses = view.WindowLosses + window * LOSS_TERMS;
             float total = 0.0f;
 
@@ -355,7 +384,9 @@ namespace osubilstm::kernels
             const uint32_t windowFlags = view.States[window].Flags;
             const bool drafted = (windowFlags & WINDOW_DRAFT) != 0;
             const bool full = view.Mode == LossMode::Full;
-            const bool music = full && view.OutputRows >= config::OUT_FULL_SIZE;
+            const bool music = full && view.OutputRows >= config::OUT_STAGE_B_SIZE;
+            const bool knobs = full && view.OutputRows >= config::OUT_FULL_SIZE;
+            const WindowState& state = view.States[window];
             countMasks(targets, view.Window, windowFlags, totals);
             const float scale = view.GradientScale * (view.LossScale ? *view.LossScale : 1.0f);
             const float positiveWeight = view.PositiveWeight / (1.0f + 2.0f * static_cast<float>(config::TARGET_WIDEN));
@@ -375,6 +406,7 @@ namespace osubilstm::kernels
                 fullTerms(logits, view.Bias, targets[frame], masks, totals.Counts, sink, terms);
 
                 if(music) musicTerms(logits, view.Bias, targets[frame], masks, totals.Counts, sink, terms);
+                if(knobs) terms[LOSS_KNOBS] += knobTerms(logits, view.Bias, state, masks.Knob, totals.Counts[COUNT_KNOB], sink);
             }
 
             for(int k = 0; k < LOSS_TERMS; ++k) atomicAdd(&totals.Terms[k], terms[k]);

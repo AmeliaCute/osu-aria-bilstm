@@ -170,7 +170,7 @@ namespace osubilstm::kernels
             const int window = blockIdx.x;
             const WindowState state = view.States[window];
             const FrameTarget* targets = view.Targets + static_cast<size_t>(window) * view.Window;
-            const bool music = view.OutputRows >= config::OUT_FULL_SIZE && (state.Flags & WINDOW_TIMING_HIDDEN);
+            const bool music = view.OutputRows >= config::OUT_STAGE_B_SIZE && (state.Flags & WINDOW_TIMING_HIDDEN);
             float* onset = probabilities;
             float* beat = probabilities + view.Window;
 

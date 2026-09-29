@@ -53,7 +53,7 @@ namespace osubilstm::kernels
 
         __device__ uint32_t windowFlags(const AugmentSettings& augment, uint64_t seed, int actual)
         {
-            if(!augment.Enabled) return (augment.ForceDraft ? WINDOW_DRAFT : 0u) | (augment.ForceContext ? WINDOW_CONTEXT : 0u) | (augment.ForceTimingHidden ? WINDOW_TIMING_HIDDEN : 0u);
+            if(!augment.Enabled) return (augment.ForceDraft ? WINDOW_DRAFT : 0u) | (augment.ForceContext ? WINDOW_CONTEXT : 0u) | (augment.ForceTimingHidden ? WINDOW_TIMING_HIDDEN : 0u) | (augment.ForceKnobsHidden ? WINDOW_KNOBS_HIDDEN : 0u);
 
             uint32_t flags = 0;
 
@@ -65,6 +65,7 @@ namespace osubilstm::kernels
             if(uniformAt(seed, 10) < augment.StarHiddenProbability) flags |= WINDOW_STAR_HIDDEN;
             if(!(flags & WINDOW_DRAFT) && uniformAt(seed, 11) < augment.TimingHiddenProbability) flags |= WINDOW_TIMING_HIDDEN;
             if((flags & WINDOW_DRAFT) && uniformAt(seed, 12) < augment.FixProbability) flags |= WINDOW_FIX;
+            if(!(flags & WINDOW_DRAFT) && uniformAt(seed, 15) < augment.KnobHiddenProbability) flags |= WINDOW_KNOBS_HIDDEN;
 
             return flags;
         }
@@ -111,6 +112,10 @@ namespace osubilstm::kernels
             state.EventCount = static_cast<uint32_t>(last - first);
 
             if(state.Flags & WINDOW_FIX) placeFixSpan(data, diff, state);
+
+            state.Knobs[0] = static_cast<float>(ClampUnit(diff.Density / config::DENSITY_MAX));
+
+            for(int k = 0; k < config::N_STYLE; ++k) state.Knobs[1 + k] = static_cast<float>(ClampUnit(diff.Style[k]));
 
             states[window] = state;
         }
@@ -308,6 +313,20 @@ namespace osubilstm::kernels
             music[7] = frame.RepeatConfidence / 255.0f;
         }
 
+        __device__ void knobRows(const WindowState& state, const BatchLayout& layout, float* values)
+        {
+            if(layout.InputRows <= config::KNOB_KNOWN_ROW) return;
+
+            const bool hidden = (state.Flags & WINDOW_KNOBS_HIDDEN) != 0;
+            values[config::KNOB_KNOWN_ROW] = hidden ? 0.0f : 1.0f;
+
+            if(!hidden) return;
+
+            values[config::DENSITY_ROW] = 0.0f;
+
+            for(int k = 0; k < config::N_STYLE; ++k) values[config::STYLE_ROW + k] = 0.0f;
+        }
+
         __device__ void starRows(const pack::DiffRecord& diff, const WindowState& state, float* star)
         {
             if(diff.StarRating <= 0.0f || (state.Flags & WINDOW_STAR_HIDDEN)) return;
@@ -346,6 +365,7 @@ namespace osubilstm::kernels
                 if(layout.InputRows <= config::RHYTHM_INPUT_SIZE) return finishColumn(state, layout, frame, values, column);
 
                 musicRows(data, state, songFrame, values + config::MUSIC_ROW);
+                knobRows(state, layout, values);
                 starRows(diff, state, values + config::STAR_ROW);
                 draftRows(data, state, frame, values[config::BPM_ROW], values + config::DRAFT_ROW);
             }
