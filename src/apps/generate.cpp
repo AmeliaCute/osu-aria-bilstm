@@ -78,7 +78,7 @@ int main(int argc, char** argv)
     {
         const infer::GenerateReport report = infer::Generate(options, [](const std::string& line) { std::cout << line << '\n'
                                                                                                               << std::flush; });
-        std::cout << std::format("[done] {} circles, {} sliders, {} spinners ({:.2f} notes/beat), review rewrote {}/{} segments\n", report.Circles, report.Sliders, report.Spinners, report.Density, report.ImprovedSpans, report.ReviewedSpans);
+        std::cout << std::format("[done] {} circles, {} sliders, {} spinners ({:.2f} notes/beat), review: {} weak segments rewritten, {} repeated patterns reused ({} segments read)\n", report.Circles, report.Sliders, report.Spinners, report.Density, report.ImprovedSpans, report.ReusedPatterns, report.ReviewedSpans);
         return 0;
     }
     catch(const std::exception& error)

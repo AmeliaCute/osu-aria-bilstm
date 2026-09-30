@@ -54,6 +54,8 @@ namespace osubilstm::infer
         double Density = 0.0;
         int ReviewedSpans = 0;
         int ImprovedSpans = 0;
+        int ReusedPatterns = 0;
+        bool StyleFromMusic = false;
         double MeanLogProbability = 0.0;
     };
 

@@ -32,10 +32,12 @@ namespace osubilstm::train
 
         kernels::AugmentSettings evaluationMode(int draft, int context, int timingHidden)
         {
+            constexpr int HIDE_KNOBS_WITH_TIMING = 1;
             kernels::AugmentSettings augment;
             augment.ForceDraft = draft;
             augment.ForceContext = context;
             augment.ForceTimingHidden = timingHidden;
+            augment.ForceKnobsHidden = timingHidden * HIDE_KNOBS_WITH_TIMING;
             return augment;
         }
     }

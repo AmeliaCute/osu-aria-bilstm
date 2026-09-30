@@ -4,6 +4,7 @@
 #include <pack/PackReader.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <fstream>
@@ -20,6 +21,13 @@ namespace osubilstm::infer
     namespace
     {
         constexpr double MINIMUM_GAIN = 0.05;
+        constexpr double WEAK_SEGMENT_FRACTION = 0.25;
+        constexpr double PATTERN_CONFIDENCE = 0.65;
+        constexpr double PATTERN_TOLERANCE = 0.3;
+        constexpr int PATTERN_TRANSFORMS = 4;
+        constexpr double RHYTHM_REPEAT_RATIO = 0.85;
+        constexpr double RHYTHM_COUNT_RATIO = 1.2;
+        constexpr double KNOB_QUANTILE_SPREAD = 0.4;
         constexpr double SPAN_LIMIT_MS = 9000.0;
         constexpr int MAX_SPAN_BARS = 4;
         constexpr double SPEED_PERCENTILE = 0.95;
@@ -55,7 +63,65 @@ namespace osubilstm::infer
                 prior.Style[config::STYLE_STREAMS] = static_cast<float>(options.StreamShare.value_or(prior.Style[config::STYLE_STREAMS]));
                 prior.Style[config::STYLE_SPACING] = static_cast<float>(options.SpacingPx ? *options.SpacingPx / config::STYLE_SPACING_PX : prior.Style[config::STYLE_SPACING]);
                 log(std::format("[song] {} : {:.1f} s, {} frames; prior from {} difficulties near {:.2f} stars", song.AudioPath.filename().string(), song.DurationMs() / 1000.0, song.Frames, prior.Samples, options.Stars));
-                log(std::format("[style] density {:.2f} notes/beat, sliders {:.0f} %, triplets {:.0f} %, streams {:.0f} %, spacing {:.0f} px", density, 100.0 * prior.Style[config::STYLE_SLIDERS], 100.0 * prior.Style[config::STYLE_TRIPLETS], 100.0 * prior.Style[config::STYLE_STREAMS], prior.Style[config::STYLE_SPACING] * config::STYLE_SPACING_PX));
+                logStyle("star prior");
+            }
+
+            void logStyle(const char* source) const
+            {
+                log(std::format("[style] {}: density {:.2f} notes/beat, sliders {:.0f} %, triplets {:.0f} %, streams {:.0f} %, spacing {:.0f} px", source, density, 100.0 * prior.Style[config::STYLE_SLIDERS], 100.0 * prior.Style[config::STYLE_TRIPLETS], 100.0 * prior.Style[config::STYLE_STREAMS], prior.Style[config::STYLE_SPACING] * config::STYLE_SPACING_PX));
+            }
+
+            double chooseKnob(const FrameOutputs& outputs, int knob)
+            {
+                std::array<double, config::N_KNOB_BINS> distribution{};
+
+                for(int t = 0; t < outputs.Frames(); ++t)
+                {
+                    const float* logits = outputs.Row(t) + config::OUT_KNOBS + knob * config::N_KNOB_BINS;
+                    const float largest = *std::max_element(logits, logits + config::N_KNOB_BINS);
+                    double sum = 0.0;
+
+                    for(int k = 0; k < config::N_KNOB_BINS; ++k) sum += std::exp(logits[k] - largest);
+                    for(int k = 0; k < config::N_KNOB_BINS; ++k) distribution[k] += std::exp(logits[k] - largest) / sum;
+                }
+
+                const double spread = KNOB_QUANTILE_SPREAD * options.Creativity;
+                const double quantile = std::uniform_real_distribution<double>(0.5 - spread, 0.5 + spread)(random);
+                const double width = 1.0 / (config::N_KNOB_BINS - 1);
+                double below = 0.0;
+
+                for(int k = 0; k < config::N_KNOB_BINS; ++k)
+                {
+                    const double mass = distribution[k] / outputs.Frames();
+
+                    if(below + mass < quantile || mass <= 0.0)
+                    {
+                        below += mass;
+                        continue;
+                    }
+
+                    return std::clamp((k - 0.5 + (quantile - below) / mass) * width, 0.0, 1.0);
+                }
+
+                return 1.0;
+            }
+
+            void predictStyle(const FrameOutputs& outputs)
+            {
+                if(!predictor.PredictsKnobs()) return;
+
+                std::array<double, config::N_KNOBS> knobs{};
+
+                for(int k = 0; k < config::N_KNOBS; ++k) knobs[k] = chooseKnob(outputs, k);
+
+                if(!options.Density) density = knobs[0] * config::DENSITY_MAX;
+                if(!options.SliderShare) prior.Style[config::STYLE_SLIDERS] = static_cast<float>(knobs[1 + config::STYLE_SLIDERS]);
+                if(!options.TripletShare) prior.Style[config::STYLE_TRIPLETS] = static_cast<float>(knobs[1 + config::STYLE_TRIPLETS]);
+                if(!options.StreamShare) prior.Style[config::STYLE_STREAMS] = static_cast<float>(knobs[1 + config::STYLE_STREAMS]);
+                if(!options.SpacingPx) prior.Style[config::STYLE_SPACING] = static_cast<float>(knobs[1 + config::STYLE_SPACING]);
+
+                report.StyleFromMusic = true;
+                logStyle("read from the music");
             }
 
             GenerateReport Run()
@@ -159,7 +225,8 @@ namespace osubilstm::infer
 
             void detectTiming()
             {
-                const FrameOutputs outputs = predictor.RunSong(encode(Content::Empty), {true, false}, 0.0f);
+                const FrameOutputs outputs = predictor.RunSong(encode(Content::Empty), {true, false, true}, 0.0f);
+                predictStyle(outputs);
 
                 if(options.Bpm && options.OffsetMs) sections = {{0.0, *options.Bpm, *options.OffsetMs, 4}};
                 else if(options.Bpm) sections = FitTempo(outputs, *options.Bpm);
@@ -176,16 +243,61 @@ namespace osubilstm::infer
 
             void pickRhythm()
             {
-                const FrameOutputs outputs = predictor.RunSong(encode(Content::Timing), {false, false}, 0.0f);
+                const FrameOutputs outputs = predictor.RunSong(encode(Content::Timing), {false, false, false}, 0.0f);
                 RhythmSettings settings;
                 settings.Density = density;
                 settings.MinimumGapBeats = options.Stars < 2.0 ? 0.5 : (options.Stars >= 5.5 ? 1.0 / 6.0 : 0.25);
                 settings.MaxDivisor = options.Stars < 3.0 ? 4 : 8;
                 const RhythmResult rhythm = PickNoteTimes(outputs, sections, settings);
                 times = rhythm.TimesMs;
+                repeatRhythm(outputs);
                 report.Threshold = rhythm.Threshold;
                 report.Density = rhythm.ActiveBeats > 0.0 ? times.size() / rhythm.ActiveBeats : 0.0;
                 log(std::format("[rhythm] {} notes over {:.0f} active beats (threshold {:.3f})", times.size(), rhythm.ActiveBeats, rhythm.Threshold));
+            }
+
+            double meanOnset(const FrameOutputs& outputs, const std::vector<double>& candidates) const
+            {
+                double sum = 0.0;
+
+                for(double time : candidates) sum += 1.0 / (1.0 + std::exp(-outputs.Logit(frameOf(time), config::OUT_NOTE)));
+
+                return candidates.empty() ? 0.0 : sum / static_cast<double>(candidates.size());
+            }
+
+            void repeatRhythm(const FrameOutputs& outputs)
+            {
+                const std::vector<double> bars = BarLines(sections, song.DurationMs());
+                int repeated = 0;
+
+                for(size_t b = 0; b + 1 < bars.size();)
+                {
+                    const double barMs = SectionAt(sections, bars[b]).BeatMs() * SectionAt(sections, bars[b]).Meter;
+                    const size_t count = static_cast<size_t>(std::clamp(static_cast<int>(SPAN_LIMIT_MS / barMs), 1, MAX_SPAN_BARS));
+                    const double startMs = bars[b];
+                    const double endMs = b + count < bars.size() ? bars[b + count] : song.DurationMs();
+                    b += count;
+                    const double lagMs = repeatLagMs(frameOf(startMs), frameOf(endMs - 1.0), startMs);
+
+                    if(lagMs <= 0.0 || startMs - lagMs < 0.0) continue;
+
+                    const auto first = std::ranges::lower_bound(times, startMs - 1.0);
+                    const auto last = std::ranges::lower_bound(times, endMs - 1.0);
+                    const std::vector<double> current(first, last);
+                    std::vector<double> copied;
+
+                    for(auto source = std::ranges::lower_bound(times, startMs - lagMs - 1.0); source != times.end() && *source < endMs - lagMs - 1.0; ++source) copied.push_back(SnapToGrid(*source + lagMs, sections, 8));
+
+                    const double countRatio = static_cast<double>(copied.size()) / static_cast<double>(std::max<size_t>(current.size(), 1));
+
+                    if(copied.empty() || copied == current || std::abs(std::log(countRatio)) > std::log(RHYTHM_COUNT_RATIO) || meanOnset(outputs, copied) < RHYTHM_REPEAT_RATIO * meanOnset(outputs, current)) continue;
+
+                    const auto at = times.erase(first, last);
+                    times.insert(at, copied.begin(), copied.end());
+                    ++repeated;
+                }
+
+                if(repeated > 0) log(std::format("[rhythm] {} repeated passage(s) take the rhythm of their first occurrence ({} notes now)", repeated, times.size()));
             }
 
             PlacementSettings placementSettings() const
@@ -215,7 +327,7 @@ namespace osubilstm::infer
 
             void placeAll()
             {
-                const FrameOutputs outputs = predictor.RunSong(encode(Content::Placeholders), {false, true}, 0.0f);
+                const FrameOutputs outputs = predictor.RunSong(encode(Content::Placeholders), {false, true, false}, 0.0f);
                 const PlacementSettings settings = placementSettings();
                 PlacementContext context;
                 notes.clear();
@@ -275,23 +387,38 @@ namespace osubilstm::infer
                 return result;
             }
 
-            std::vector<PlacedNote> candidate(const FrameOutputs& outputs, const Span& span, bool resample, double& score)
+            const float* rowOf(const FrameOutputs& outputs, const Span& span, size_t index) const
+            {
+                return outputs.Row(frameOf(times[index]) - static_cast<int>(span.Request.Start));
+            }
+
+            double scoreChain(const FrameOutputs& outputs, const Span& span, const std::vector<PlacedNote>& chain) const
+            {
+                PlacementContext context = contextBefore(span.First);
+                double score = 0.0;
+
+                for(size_t k = 0; k < chain.size(); ++k)
+                {
+                    score += ScoreNote(rowOf(outputs, span, span.First + k), context, chain[k]);
+                    context = Advance(context, chain[k]);
+                }
+
+                return score / static_cast<double>(chain.size());
+            }
+
+            std::vector<PlacedNote> sampleChain(const FrameOutputs& outputs, const Span& span)
             {
                 const PlacementSettings settings = placementSettings();
                 PlacementContext context = contextBefore(span.First);
-                std::vector<PlacedNote> chosen;
-                score = 0.0;
+                std::vector<PlacedNote> chain;
 
                 for(size_t i = span.First; i < span.Last; ++i)
                 {
-                    const float* row = outputs.Row(frameOf(times[i]) - static_cast<int>(span.Request.Start));
-                    chosen.push_back(resample ? PlaceNote(row, context, slotFor(i), sections, settings, random) : notes[i]);
-                    score += ScoreNote(row, context, chosen.back());
-                    context = Advance(context, chosen.back());
+                    chain.push_back(PlaceNote(rowOf(outputs, span, i), context, slotFor(i), sections, settings, random));
+                    context = Advance(context, chain.back());
                 }
 
-                score /= static_cast<double>(chosen.size());
-                return chosen;
+                return chain;
             }
 
             bool reachesNext(const std::vector<PlacedNote>& chosen, const Span& span, double speedLimit) const
@@ -303,6 +430,158 @@ namespace osubilstm::infer
                 return std::hypot(notes[span.Last].Object.X - last.ExitX, notes[span.Last].Object.Y - last.ExitY) / gap <= speedLimit;
             }
 
+            double repeatLagMs(int firstFrame, int lastFrame, double anchorMs) const
+            {
+                if(song.Music.empty() || lastFrame < firstFrame) return -1.0;
+
+                double confidence = 0.0;
+                std::vector<double> lags;
+
+                for(int t = firstFrame; t <= lastFrame; ++t)
+                {
+                    confidence += song.Music[t].RepeatConfidence / 255.0;
+                    lags.push_back(song.Music[t].RepeatLag);
+                }
+
+                std::ranges::sort(lags);
+                const double lagMs = lags[lags.size() / 2] * pack::MUSIC_BLOCK_FRAMES * config::FRAME_DT_MS;
+                const double barMs = SectionAt(sections, anchorMs).BeatMs() * SectionAt(sections, anchorMs).Meter;
+                const double bars = std::round(lagMs / barMs);
+
+                if(confidence / (lastFrame - firstFrame + 1) < PATTERN_CONFIDENCE || bars < 1.0) return -1.0;
+
+                return bars * barMs;
+            }
+
+            double repeatLagMs(const Span& span) const
+            {
+                return repeatLagMs(frameOf(times[span.First]), frameOf(times[span.Last - 1]), times[span.First]);
+            }
+
+            std::vector<size_t> sourceNotes(const Span& span, double lagMs) const
+            {
+                const double tolerance = SectionAt(sections, times[span.First]).BeatMs() / 8.0;
+                const auto firstSource = std::ranges::lower_bound(times, times[span.First] - lagMs - tolerance);
+                const auto lastSource = std::ranges::upper_bound(times, times[span.Last - 1] - lagMs + tolerance);
+                std::vector<size_t> sources;
+
+                if(lastSource - firstSource != static_cast<long>(span.Last - span.First)) return sources;
+
+                for(size_t i = span.First; i < span.Last; ++i)
+                {
+                    const size_t j = static_cast<size_t>(firstSource - times.begin()) + (i - span.First);
+
+                    if(j >= span.First || std::abs(times[j] + lagMs - times[i]) > tolerance) return {};
+
+                    sources.push_back(j);
+                }
+
+                return sources;
+            }
+
+            std::vector<PlacedNote> transformedPattern(const Span& span, const std::vector<size_t>& sources, int transform) const
+            {
+                const bool flipX = (transform & 1) != 0;
+                const bool flipY = (transform & 2) != 0;
+                auto moveX = [flipX](double x) {
+                    return flipX ? config::OSU_X_MAX - x : x;
+                };
+                auto moveY = [flipY](double y) {
+                    return flipY ? config::OSU_Y_MAX - y : y;
+                };
+                std::vector<PlacedNote> chain;
+
+                for(size_t k = 0; k < sources.size(); ++k)
+                {
+                    const size_t i = span.First + k;
+                    PlacedNote note = notes[sources[k]];
+                    const int shift = static_cast<int>(std::lround(times[i])) - note.Object.TimeMs;
+                    note.Object.TimeMs += shift;
+                    note.Object.EndTimeMs += note.Object.Type == osu::HitType::Spinner ? shift : 0;
+                    note.Object.X = static_cast<int>(std::lround(moveX(note.Object.X)));
+                    note.Object.Y = static_cast<int>(std::lround(moveY(note.Object.Y)));
+                    note.ExitX = moveX(note.ExitX);
+                    note.ExitY = moveY(note.ExitY);
+
+                    for(osu::ControlPoint& point : note.Object.ControlPoints) point = {moveX(point.X), moveY(point.Y)};
+
+                    if(objectEndMs(note.Object) > slotFor(i).NextTimeMs - SectionAt(sections, times[i]).BeatMs() / 8.0) return {};
+
+                    chain.push_back(std::move(note));
+                }
+
+                return chain;
+            }
+
+            double objectEndMs(const osu::HitObject& object) const
+            {
+                if(object.Type == osu::HitType::Spinner) return object.EndTimeMs;
+                if(object.Type != osu::HitType::Slider) return object.TimeMs;
+
+                return object.TimeMs + object.Length / (placementSettings().SliderMultiplier * 100.0) * SectionAt(sections, object.TimeMs).BeatMs();
+            }
+
+            bool reusePattern(const FrameOutputs& outputs, const Span& span, double currentScore, double speedLimit)
+            {
+                const double lagMs = repeatLagMs(span);
+
+                if(lagMs <= 0.0) return false;
+
+                const std::vector<size_t> sources = sourceNotes(span, lagMs);
+
+                if(sources.empty()) return false;
+
+                double bestScore = currentScore - PATTERN_TOLERANCE;
+                std::vector<PlacedNote> best;
+
+                for(int transform = 0; transform < PATTERN_TRANSFORMS; ++transform)
+                {
+                    std::vector<PlacedNote> chain = transformedPattern(span, sources, transform);
+
+                    if(chain.empty() || !reachesNext(chain, span, speedLimit)) continue;
+
+                    const double score = scoreChain(outputs, span, chain);
+
+                    if(score <= bestScore) continue;
+
+                    bestScore = score;
+                    best = std::move(chain);
+                }
+
+                if(best.empty()) return false;
+
+                std::ranges::copy(best, notes.begin() + static_cast<long>(span.First));
+                return true;
+            }
+
+            bool rewriteTypical(const FrameOutputs& outputs, const Span& span, double currentScore, double typicalScore, double speedLimit)
+            {
+                double bestDistance = 1e18;
+                std::vector<PlacedNote> best;
+
+                for(int c = 1; c < options.Candidates; ++c)
+                {
+                    std::vector<PlacedNote> chain = sampleChain(outputs, span);
+                    const double score = scoreChain(outputs, span, chain);
+
+                    if(score < currentScore + MINIMUM_GAIN || !reachesNext(chain, span, speedLimit) || std::abs(score - typicalScore) >= bestDistance) continue;
+
+                    bestDistance = std::abs(score - typicalScore);
+                    best = std::move(chain);
+                }
+
+                if(best.empty()) return false;
+
+                std::ranges::copy(best, notes.begin() + static_cast<long>(span.First));
+                return true;
+            }
+
+            static double percentile(std::vector<double> values, double fraction)
+            {
+                std::ranges::sort(values);
+                return values[static_cast<size_t>(fraction * static_cast<double>(values.size() - 1))];
+            }
+
             void review(int round)
             {
                 const std::vector<Span> work = spans(round);
@@ -312,36 +591,32 @@ namespace osubilstm::infer
 
                 if(requests.empty()) return;
 
-                const std::vector<FrameOutputs> outputs = predictor.RunWindows(encode(Content::Placed), {false, true}, requests);
+                const std::vector<FrameOutputs> outputs = predictor.RunWindows(encode(Content::Placed), {false, true, false}, requests);
                 const double speedLimit = maximumSpeed();
-                int improved = 0;
+                std::vector<double> scores;
+
+                for(size_t k = 0; k < work.size(); ++k) scores.push_back(scoreChain(outputs[k], work[k], {notes.begin() + static_cast<long>(work[k].First), notes.begin() + static_cast<long>(work[k].Last)}));
+
+                const double weakScore = percentile(scores, WEAK_SEGMENT_FRACTION);
+                const double typicalScore = percentile(scores, 0.5);
+                int rewritten = 0;
+                int patterns = 0;
 
                 for(size_t k = 0; k < work.size(); ++k)
                 {
-                    double bestScore = 0.0;
-                    std::vector<PlacedNote> best = candidate(outputs[k], work[k], false, bestScore);
-                    const double currentScore = bestScore;
-
-                    for(int c = 1; c < options.Candidates; ++c)
+                    if(reusePattern(outputs[k], work[k], scores[k], speedLimit))
                     {
-                        double score = 0.0;
-                        std::vector<PlacedNote> proposal = candidate(outputs[k], work[k], true, score);
-
-                        if(score <= bestScore || !reachesNext(proposal, work[k], speedLimit)) continue;
-
-                        bestScore = score;
-                        best = std::move(proposal);
+                        ++patterns;
+                        continue;
                     }
 
-                    if(bestScore < currentScore + MINIMUM_GAIN) continue;
-
-                    std::ranges::copy(best, notes.begin() + static_cast<long>(work[k].First));
-                    ++improved;
+                    if(scores[k] < weakScore && rewriteTypical(outputs[k], work[k], scores[k], typicalScore, speedLimit)) ++rewritten;
                 }
 
                 report.ReviewedSpans += static_cast<int>(work.size());
-                report.ImprovedSpans += improved;
-                log(std::format("[review] round {}: {} segments read again, {} rewritten", round + 1, work.size(), improved));
+                report.ImprovedSpans += rewritten;
+                report.ReusedPatterns += patterns;
+                log(std::format("[review] round {}: {} segments read again, {} weak ones rewritten, {} repeated patterns reused", round + 1, work.size(), rewritten, patterns));
             }
 
             void count()
