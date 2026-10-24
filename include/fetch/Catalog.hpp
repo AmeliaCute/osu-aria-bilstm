@@ -50,6 +50,7 @@ namespace osubilstm::fetch
     using CatalogProgress = std::function<void(const std::string& status, size_t sets)>;
 
     ApiCredentials LoadCredentials(const std::filesystem::path& environmentFile);
+    std::string AccessToken(HttpClient& client, const ApiCredentials& credentials);
     std::vector<CatalogSet> FetchCatalog(const ApiCredentials& credentials, const std::vector<std::string>& statuses, const CatalogProgress& progress);
     void SaveCatalog(const std::vector<CatalogSet>& catalog, const std::filesystem::path& path);
     std::vector<CatalogSet> LoadCatalog(const std::filesystem::path& path);

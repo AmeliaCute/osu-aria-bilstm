@@ -28,16 +28,6 @@ namespace osubilstm::fetch
             return found != json.end() && found->is_string() ? found->get<std::string>() : std::string();
         }
 
-        std::string accessToken(HttpClient& client, const ApiCredentials& credentials)
-        {
-            const std::string form = "client_id=" + HttpClient::Escape(credentials.ClientId) + "&client_secret=" + HttpClient::Escape(credentials.ClientSecret) + "&grant_type=client_credentials&scope=public";
-            const std::optional<std::string> body = client.Post(std::string(OSU_BASE) + "/oauth/token", form, {"Accept: application/json", "Content-Type: application/x-www-form-urlencoded"}, RetryPolicy{});
-
-            if(!body) throw std::runtime_error("osu! API login failed: check OSU_CLIENT_ID / OSU_CLIENT_SECRET");
-
-            return nlohmann::json::parse(*body).at("access_token").get<std::string>();
-        }
-
         CatalogSet parseSet(const nlohmann::json& json)
         {
             CatalogSet set;
@@ -103,6 +93,16 @@ namespace osubilstm::fetch
         }
     }
 
+    std::string AccessToken(HttpClient& client, const ApiCredentials& credentials)
+    {
+        const std::string form = "client_id=" + HttpClient::Escape(credentials.ClientId) + "&client_secret=" + HttpClient::Escape(credentials.ClientSecret) + "&grant_type=client_credentials&scope=public";
+        const std::optional<std::string> body = client.Post(std::string(OSU_BASE) + "/oauth/token", form, {"Accept: application/json", "Content-Type: application/x-www-form-urlencoded"}, RetryPolicy{});
+
+        if(!body) throw std::runtime_error("osu! API login failed: check OSU_CLIENT_ID / OSU_CLIENT_SECRET");
+
+        return nlohmann::json::parse(*body).at("access_token").get<std::string>();
+    }
+
     ApiCredentials LoadCredentials(const std::filesystem::path& environmentFile)
     {
         ApiCredentials credentials;
@@ -132,7 +132,7 @@ namespace osubilstm::fetch
     std::vector<CatalogSet> FetchCatalog(const ApiCredentials& credentials, const std::vector<std::string>& statuses, const CatalogProgress& progress)
     {
         HttpClient client(USER_AGENT);
-        const std::string token = accessToken(client, credentials);
+        const std::string token = AccessToken(client, credentials);
         std::vector<CatalogSet> catalog;
 
         for(const std::string& status : statuses)
