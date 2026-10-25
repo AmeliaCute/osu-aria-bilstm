@@ -4,8 +4,13 @@
 #include <exception>
 #include <fetch/Catalog.hpp>
 #include <fetch/Mirror.hpp>
+#include <fetch/Tags.hpp>
 #include <format>
+#include <fstream>
 #include <iostream>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <set>
 #include <string_view>
 
 namespace
@@ -13,7 +18,7 @@ namespace
     namespace fs = std::filesystem;
     using namespace osubilstm;
 
-    constexpr std::string_view USAGE = "dataset_build --output <dir> [--sets N] [--shard-size N] [--workers N] [--gpu-engines N] [--statistics-sets N] [--max-per-mapper N] [--seed N] [--credentials file] [--keep-shards]\n";
+    constexpr std::string_view USAGE = "dataset_build --output <dir> [--sets N] [--shard-size N] [--workers N] [--gpu-engines N] [--statistics-sets N] [--max-per-mapper N] [--seed N] [--credentials file] [--keep-shards] [--no-tags] [--extra-tagged N]\n";
     constexpr const char* USER_AGENT = "osu-bilstm-dataset/1.0";
 
     struct Options
@@ -26,6 +31,8 @@ namespace
         int GpuEngines = 2;
         int StatisticsSets = 256;
         bool KeepShards = false;
+        bool Tags = true;
+        size_t ExtraTagged = 800;
     };
 
     bool parseArguments(int argc, char** argv, Options& options)
@@ -45,6 +52,8 @@ namespace
             else if(argument == "--seed" && hasValue) options.Selection.Seed = static_cast<uint32_t>(std::stoul(argv[++i]));
             else if(argument == "--credentials" && hasValue) options.Credentials = argv[++i];
             else if(argument == "--keep-shards") options.KeepShards = true;
+            else if(argument == "--no-tags") options.Tags = false;
+            else if(argument == "--extra-tagged" && hasValue) options.ExtraTagged = std::stoul(argv[++i]);
             else return false;
         }
 
@@ -95,7 +104,84 @@ namespace
         return selection;
     }
 
-    std::vector<pack::SetSource> sourcesOf(const std::vector<fetch::CatalogSet>& sets, size_t first, size_t last)
+    void tagProgress(const std::string& status, size_t done, size_t total)
+    {
+        std::cout << std::format("\r[tags] {} {}/{}      ", status, done, total) << std::flush;
+    }
+
+    std::map<uint32_t, int> loadOrSearchTagged(const Options& options, fetch::ApiSession& session)
+    {
+        const fs::path path = options.Output / "tagged_sets.json";
+
+        if(fs::exists(path))
+        {
+            std::ifstream file(path);
+            std::map<uint32_t, int> hits;
+
+            for(const auto& [id, count] : nlohmann::json::parse(file).items()) hits[static_cast<uint32_t>(std::stoul(id))] = count.get<int>();
+
+            return hits;
+        }
+
+        const std::map<uint32_t, int> hits = fetch::SetsWithTags(session, fetch::WantedTagNames(), {"ranked", "loved"}, tagProgress);
+        nlohmann::json json = nlohmann::json::object();
+
+        for(const auto& [id, count] : hits) json[std::to_string(id)] = count;
+
+        std::ofstream(path) << json.dump();
+        std::cout << std::format("\n[tags] {} ranked/loved sets carry at least one wanted tag\n", hits.size());
+        return hits;
+    }
+
+    std::vector<fetch::CatalogSet> withTaggedExtras(const Options& options, const std::vector<fetch::CatalogSet>& catalog, std::vector<fetch::CatalogSet> selection, const std::map<uint32_t, int>& tagged)
+    {
+        const fs::path path = options.Output / "selection_tagged.jsonl";
+
+        if(fs::exists(path)) return fetch::LoadCatalog(path);
+
+        std::set<uint32_t> chosen;
+
+        for(const fetch::CatalogSet& set : selection) chosen.insert(set.Id);
+
+        std::vector<const fetch::CatalogSet*> extras;
+
+        for(const fetch::CatalogSet& set : catalog)
+        {
+            if(!chosen.contains(set.Id) && tagged.contains(set.Id) && !set.DownloadDisabled && !set.Beatmaps.empty()) extras.push_back(&set);
+        }
+
+        std::ranges::stable_sort(extras, [&](const fetch::CatalogSet* a, const fetch::CatalogSet* b) { return tagged.at(a->Id) > tagged.at(b->Id); });
+        extras.resize(std::min(extras.size(), options.ExtraTagged));
+
+        for(const fetch::CatalogSet* set : extras) selection.push_back(*set);
+
+        fetch::SaveCatalog(selection, path);
+        std::cout << std::format("[select] {} extra tagged sets added ({} sets in total)\n", extras.size(), selection.size());
+        return selection;
+    }
+
+    std::map<uint32_t, std::vector<pack::TagVote>> fetchTags(const Options& options, fetch::ApiSession& session, const std::vector<fetch::CatalogSet>& selection, const std::map<uint32_t, int>& tagged)
+    {
+        std::vector<uint32_t> ids;
+
+        for(const fetch::CatalogSet& set : selection)
+        {
+            if(tagged.contains(set.Id)) ids.push_back(set.Id);
+        }
+
+        const fetch::TagTable table = fetch::FetchBeatmapTags(session, ids, options.Output / "tags.jsonl", tagProgress);
+        std::map<uint32_t, std::vector<pack::TagVote>> votes;
+
+        for(const auto& [beatmap, list] : table)
+        {
+            for(const auto& [tag, count] : list) votes[beatmap].push_back({tag, count});
+        }
+
+        std::cout << std::format("\n[tags] {} difficulties carry user tags\n", votes.size());
+        return votes;
+    }
+
+    std::vector<pack::SetSource> sourcesOf(const std::vector<fetch::CatalogSet>& sets, size_t first, size_t last, const std::map<uint32_t, std::vector<pack::TagVote>>& tags)
     {
         std::vector<pack::SetSource> sources;
 
@@ -106,7 +192,16 @@ namespace
                                    thread_local fetch::HttpClient client(USER_AGENT);
                                    return fetch::DownloadSet(client, id);
                                },
-                               fetch::StarRatings(sets[i]), fetch::StarsByVersion(sets[i])});
+                               fetch::StarRatings(sets[i]),
+                               fetch::StarsByVersion(sets[i]),
+                               {}});
+
+            for(const fetch::CatalogBeatmap& beatmap : sets[i].Beatmaps)
+            {
+                const auto found = tags.find(beatmap.Id);
+
+                if(found != tags.end()) sources.back().Tags[beatmap.Id] = found->second;
+            }
         }
 
         return sources;
@@ -119,13 +214,13 @@ namespace
         if(fs::exists(path)) return pack::LoadStatisticsJson(path);
 
         const size_t count = std::min(selection.size(), static_cast<size_t>(options.StatisticsSets));
-        const pack::MfccStatistics statistics = pack::EstimateStatistics(sourcesOf(selection, 0, count), options.Workers, pool, progressLine);
+        const pack::MfccStatistics statistics = pack::EstimateStatistics(sourcesOf(selection, 0, count, {}), options.Workers, pool, progressLine);
         pack::SaveStatisticsJson(statistics, path);
         std::cout << std::format("\n[statistics] from {} sets saved to {}\n", count, path.string());
         return statistics;
     }
 
-    std::vector<fs::path> buildShards(const Options& options, const std::vector<fetch::CatalogSet>& selection, const pack::MfccStatistics& statistics, pack::MfccEnginePool& pool)
+    std::vector<fs::path> buildShards(const Options& options, const std::vector<fetch::CatalogSet>& selection, const std::map<uint32_t, std::vector<pack::TagVote>>& tags, const pack::MfccStatistics& statistics, pack::MfccEnginePool& pool)
     {
         std::vector<fs::path> shards;
         const size_t count = (selection.size() + options.ShardSize - 1) / options.ShardSize;
@@ -139,7 +234,7 @@ namespace
 
             const size_t first = shard * options.ShardSize;
             const size_t last = std::min(selection.size(), first + options.ShardSize);
-            const pack::BuildReport report = pack::BuildFromSources(sourcesOf(selection, first, last), directory, statistics, options.Workers, pool, progressLine);
+            const pack::BuildReport report = pack::BuildFromSources(sourcesOf(selection, first, last, tags), directory, statistics, options.Workers, pool, progressLine);
             std::cout << std::format("\n[shard {}/{}] {} sets packed, {} failed, {:.2f} GB, {:.0f} s\n", shard + 1, count, report.PackedSets, report.Failures.size(), report.Summary.PackBytes / 1e9, report.Seconds);
 
             for(const std::string& failure : report.Failures) std::cout << "  failed: " << failure << '\n';
@@ -163,10 +258,20 @@ int main(int argc, char** argv)
     {
         fs::create_directories(options.Output);
         const std::vector<fetch::CatalogSet> catalog = loadOrFetchCatalog(options);
-        const std::vector<fetch::CatalogSet> selection = loadOrSelect(options, catalog);
+        std::vector<fetch::CatalogSet> selection = loadOrSelect(options, catalog);
+        std::map<uint32_t, std::vector<pack::TagVote>> tags;
+
+        if(options.Tags)
+        {
+            fetch::ApiSession session(fetch::LoadCredentials(options.Credentials), USER_AGENT);
+            const std::map<uint32_t, int> tagged = loadOrSearchTagged(options, session);
+            selection = withTaggedExtras(options, catalog, selection, tagged);
+            tags = fetchTags(options, session, selection, tagged);
+        }
+
         pack::MfccEnginePool pool(options.GpuEngines);
         const pack::MfccStatistics statistics = loadOrEstimateStatistics(options, selection, pool);
-        const std::vector<fs::path> shards = buildShards(options, selection, statistics, pool);
+        const std::vector<fs::path> shards = buildShards(options, selection, tags, statistics, pool);
         const pack::PackSummary summary = pack::MergePacks(shards, options.Output / "pack", progressLine);
         std::cout << std::format("\n[pack] {} sets, {} diffs, {} frames, {:.2f} GB at {}\n", summary.Index.SetCount, summary.Index.DiffCount, summary.Index.TotalFrames, summary.PackBytes / 1e9, (options.Output / "pack").string());
 

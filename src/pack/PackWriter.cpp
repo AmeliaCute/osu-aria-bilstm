@@ -1,5 +1,6 @@
 #include <core/Hash.hpp>
 #include <pack/PackWriter.hpp>
+#include <pack/ShapeClusters.hpp>
 
 #include <cerrno>
 #include <cmath>
@@ -18,6 +19,8 @@ namespace osubilstm::pack
         {
             return path.string() + ".tmp";
         }
+
+        constexpr uint32_t SHAPE_SEED = 31;
 
         void throwErrno(const char* what)
         {
@@ -172,6 +175,11 @@ namespace osubilstm::pack
         else sounds.resize(events.size(), NoteSound{});
 
         geometry.insert(geometry.end(), diff.Geometry.begin(), diff.Geometry.end());
+        infos.push_back(diff.Info);
+
+        if(diff.Paths.size() == diff.Geometry.size()) paths.insert(paths.end(), diff.Paths.begin(), diff.Paths.end());
+        else paths.resize(geometry.size(), SliderPath{});
+
         timing.insert(timing.end(), diff.Timing.begin(), diff.Timing.end());
     }
 
@@ -223,6 +231,13 @@ namespace osubilstm::pack
         header.TimingOffset = writeSection(timing.data(), header.TimingBytes);
         header.SoundsBytes = sounds.size() * sizeof(NoteSound);
         header.SoundsOffset = writeSection(sounds.data(), header.SoundsBytes);
+        const std::vector<ShapePrototype> prototypes = ClusterShapes(paths, config::N_PATH_SHAPES, SHAPE_SEED);
+        header.InfoBytes = infos.size() * sizeof(DiffInfo);
+        header.InfoOffset = writeSection(infos.data(), header.InfoBytes);
+        header.PathsBytes = paths.size() * sizeof(SliderPath);
+        header.PathsOffset = writeSection(paths.data(), header.PathsBytes);
+        header.PrototypesBytes = prototypes.size() * sizeof(ShapePrototype);
+        header.PrototypesOffset = writeSection(prototypes.data(), header.PrototypesBytes);
         header.MusicBytes = index.TotalFrames * sizeof(MusicFrame);
         header.MusicOffset = copyMusicSection();
 

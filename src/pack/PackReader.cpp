@@ -53,7 +53,8 @@ namespace osubilstm::pack
         std::memcpy(&header, mapped, sizeof(header));
 
         if(header.Magic != PACK_MAGIC || header.Version < OLDEST_FORMAT_VERSION || header.Version > FORMAT_VERSION) throw std::runtime_error("not an osubilstm pack: " + path.string());
-        if(header.Version < FORMAT_VERSION) header.MusicBytes = header.SoundsBytes = 0;
+        if(header.Version < MUSIC_FORMAT_VERSION) header.MusicBytes = header.SoundsBytes = 0;
+        if(header.Version < FORMAT_VERSION) header.InfoBytes = header.PathsBytes = header.PrototypesBytes = 0;
 
         if(header.TimingOffset + header.TimingBytes > mappedBytes || header.MusicOffset + header.MusicBytes > mappedBytes) throw std::runtime_error("truncated pack: " + path.string());
     }
@@ -93,6 +94,21 @@ namespace osubilstm::pack
     std::span<const TimingRecord> PackReader::Timing() const
     {
         return section<TimingRecord>(header.TimingOffset, header.TimingBytes);
+    }
+
+    std::span<const DiffInfo> PackReader::Infos() const
+    {
+        return section<DiffInfo>(header.InfoOffset, header.InfoBytes);
+    }
+
+    std::span<const SliderPath> PackReader::Paths() const
+    {
+        return section<SliderPath>(header.PathsOffset, header.PathsBytes);
+    }
+
+    std::span<const ShapePrototype> PackReader::Prototypes() const
+    {
+        return section<ShapePrototype>(header.PrototypesOffset, header.PrototypesBytes);
     }
 
     std::span<const MusicFrame> PackReader::Music() const

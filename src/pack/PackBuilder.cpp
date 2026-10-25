@@ -101,6 +101,9 @@ namespace osubilstm::pack
             {
                 EncodedDiff diff = EncodeDiff(map.Map, loaded.FrameCount);
                 diff.Record.StarRating = starRating(source, map.Map);
+                const auto votes = source.Tags.find(static_cast<uint32_t>(std::max(map.Map.BeatmapId, 0)));
+
+                if(votes != source.Tags.end()) ApplyTagVotes(diff.Info, votes->second);
                 set.Diffs.push_back(std::move(diff));
             }
 
@@ -152,6 +155,15 @@ namespace osubilstm::pack
 
                 diff.Geometry.assign(geometry.begin(), geometry.end());
                 diff.Timing.assign(timing.begin(), timing.end());
+
+                if(!pack.Infos().empty()) diff.Info = pack.Infos()[d];
+
+                if(!pack.Paths().empty())
+                {
+                    const auto paths = pack.Paths().subspan(source.FirstGeometry, source.GeometryCount);
+                    diff.Paths.assign(paths.begin(), paths.end());
+                }
+
                 set.Diffs.push_back(std::move(diff));
             }
 
@@ -201,7 +213,7 @@ namespace osubilstm::pack
     {
         std::vector<SetSource> sources;
 
-        for(const std::filesystem::path& archive : archives) sources.push_back({archive.stem().string(), [archive] { return readFile(archive); }, {}, {}});
+        for(const std::filesystem::path& archive : archives) sources.push_back({archive.stem().string(), [archive] { return readFile(archive); }, {}, {}, {}});
 
         return sources;
     }

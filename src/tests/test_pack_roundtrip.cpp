@@ -36,6 +36,16 @@ namespace
 
             diff.Sounds.assign(diff.Events.size(), osubilstm::pack::NoteSound{static_cast<uint8_t>(40 + d), static_cast<uint8_t>(d), 4, 1});
             diff.Geometry.push_back({});
+            osubilstm::pack::SliderPath path{};
+            path.Count = 2;
+            path.Curve = 'B';
+            path.Length = 120.0f + static_cast<float>(d);
+            path.Points[0] = 60;
+            path.Points[2] = static_cast<int16_t>(120 + d);
+            diff.Paths.push_back(path);
+            diff.Info.Descriptors[3] = static_cast<uint8_t>(10 + d);
+            diff.Info.Tags[1] = static_cast<uint8_t>(200 + d);
+            diff.Info.TagsKnown = 1;
             diff.Timing.push_back({100.0 * d, 500.0, 4, 1, 0, 100, 0});
             set.Diffs.push_back(std::move(diff));
         }
@@ -59,6 +69,7 @@ namespace
         checker.Expect(reader.Index().TotalFrames == 1534 && reader.Header().MfccBytes == 1534 * 64, "frame totals");
         checker.Expect(reader.Statistics().Mean[3] == 1.5 && reader.Statistics().StdDev[10] == 2.0, "statistics");
         checker.Expect(reader.Header().EventsOffset % 4096 == 0 && reader.Header().TimingOffset % 4096 == 0, "sections are page aligned");
+        checker.Expect(!reader.Prototypes().empty() && reader.Prototypes()[0].Members > 0, "shape prototypes stored");
 
         for(size_t s = 0; s < sets.size(); ++s)
         {
@@ -77,6 +88,10 @@ namespace
                 checker.Expect(std::memcmp(&reader.Events()[diff.FirstEvent], expected.Events.data(), expected.Events.size() * sizeof(osubilstm::pack::NoteEvent)) == 0, "events");
                 checker.Expect(std::memcmp(&reader.Sounds()[diff.FirstEvent], expected.Sounds.data(), expected.Sounds.size() * sizeof(osubilstm::pack::NoteSound)) == 0, "note sounds");
                 checker.Expect(reader.Timing()[diff.FirstTiming].OffsetMs == expected.Timing[0].OffsetMs, "timing");
+                const auto& info = reader.Infos()[record.FirstDiff + d];
+                const auto& path = reader.Paths()[diff.FirstGeometry];
+                checker.Expect(info.Descriptors[3] == expected.Info.Descriptors[3] && info.Tags[1] == expected.Info.Tags[1] && info.TagsKnown == 1, "difficulty descriptors and tags");
+                checker.Expect(path.Length == expected.Paths[0].Length && path.Points[2] == expected.Paths[0].Points[2] && path.Count == 2, "slider paths");
             }
         }
     }

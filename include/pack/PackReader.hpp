@@ -32,6 +32,9 @@ namespace osubilstm::pack
         std::span<const SliderGeometry> Geometry() const;
         std::span<const TimingRecord> Timing() const;
         std::span<const MusicFrame> Music() const;
+        std::span<const DiffInfo> Infos() const;
+        std::span<const SliderPath> Paths() const;
+        std::span<const ShapePrototype> Prototypes() const;
         std::span<const NoteSound> Sounds() const;
         std::span<const MusicFrame> SetMusic(const SetRecord& set) const;
         std::span<const int8_t> SetMfcc(const SetRecord& set) const;

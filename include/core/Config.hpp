@@ -51,6 +51,12 @@ namespace osubilstm::config
     inline constexpr double DENSITY_HALF_WINDOW_BEATS = 2.0;
     inline constexpr double DENSITY_QUANT = 32.0;
     inline constexpr int INPUT_ALIGNMENT = 8;
+    inline constexpr int N_DESCRIPTORS = 26;
+    inline constexpr int DESCRIPTOR_SLOTS = 32;
+    inline constexpr int N_TAGS = 24;
+    inline constexpr int TAG_IDS[N_TAGS] = {15, 16, 17, 23, 18, 42, 57, 58, 19, 20, 21, 132, 26, 24, 25, 27, 34, 30, 32, 4, 8, 41, 5, 12};
+    inline constexpr int PATH_POINTS = 16;
+    inline constexpr int N_PATH_SHAPES = 64;
 
     inline constexpr int STYLE_SLIDERS = 0;
     inline constexpr int STYLE_TRIPLETS = 1;

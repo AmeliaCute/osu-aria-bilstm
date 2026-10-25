@@ -1,5 +1,6 @@
 #pragma once
 
+#include <pack/MapDescriptors.hpp>
 #include <pack/PackWriter.hpp>
 #include <pack/SetLoader.hpp>
 #include <pack/Statistics.hpp>
@@ -31,6 +32,7 @@ namespace osubilstm::pack
         std::function<std::vector<std::byte>()> Fetch;
         std::map<uint32_t, float> StarRatings;
         std::map<std::string, float> StarsByVersion;
+        std::map<uint32_t, std::vector<TagVote>> Tags;
     };
 
     struct BuildReport

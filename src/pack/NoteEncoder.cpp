@@ -1,4 +1,5 @@
 #include <kernels/HostMath.hpp>
+#include <pack/MapDescriptors.hpp>
 #include <pack/MapStyle.hpp>
 #include <pack/NoteEncoder.hpp>
 
@@ -215,16 +216,41 @@ namespace osubilstm::pack
             return TYPE_CIRCLE_BIT;
         }
 
-        void assignGeometry(EncodedDiff& diff, NoteEvent& event, const SliderGeometry& geometry)
+        SliderPath sliderPath(const osu::HitObject& object)
+        {
+            SliderPath path{};
+
+            if(object.Type != osu::HitType::Slider) return path;
+
+            const int available = static_cast<int>(object.ControlPoints.size());
+            const int count = std::min(available, config::PATH_POINTS);
+
+            for(int k = 0; k < count; ++k)
+            {
+                const osu::ControlPoint& point = object.ControlPoints[k + 1 == count ? available - 1 : k];
+                path.Points[2 * k] = clampShort(point.X - object.X);
+                path.Points[2 * k + 1] = clampShort(point.Y - object.Y);
+            }
+
+            path.Length = static_cast<float>(object.Length);
+            path.Count = static_cast<uint8_t>(count);
+            path.Curve = static_cast<uint8_t>(object.Curve);
+            path.Slides = static_cast<uint8_t>(std::clamp(object.Slides, 0, 255));
+            return path;
+        }
+
+        void assignGeometry(EncodedDiff& diff, NoteEvent& event, const SliderGeometry& geometry, const SliderPath& path)
         {
             if(event.GeometrySlot != NO_GEOMETRY)
             {
                 diff.Geometry[event.GeometrySlot] = geometry;
+                diff.Paths[event.GeometrySlot] = path;
                 return;
             }
 
             event.GeometrySlot = static_cast<uint16_t>(diff.Geometry.size());
             diff.Geometry.push_back(geometry);
+            diff.Paths.push_back(path);
         }
 
         void mergeObject(const osu::Beatmap& map, size_t index, int generalSet, NoteEvent& event, EncodedDiff& diff)
@@ -239,8 +265,8 @@ namespace osubilstm::pack
             event.Sound = soundByte(resolveHitSound(map, object, generalSet));
             diff.Sounds.back() = noteSound(map, object);
 
-            if(object.Type == osu::HitType::Slider && !object.ControlPoints.empty()) assignGeometry(diff, event, sliderGeometry(map, object));
-            else if(object.Type == osu::HitType::Spinner && event.GeometrySlot == NO_GEOMETRY) assignGeometry(diff, event, spinnerGeometry(object));
+            if(object.Type == osu::HitType::Slider && !object.ControlPoints.empty()) assignGeometry(diff, event, sliderGeometry(map, object), sliderPath(object));
+            else if(object.Type == osu::HitType::Spinner && event.GeometrySlot == NO_GEOMETRY) assignGeometry(diff, event, spinnerGeometry(object), SliderPath{});
         }
 
         void encodeEvents(const osu::Beatmap& map, int frameCount, EncodedDiff& diff)
@@ -426,6 +452,7 @@ namespace osubilstm::pack
         linkContext(diff);
         encodeTiming(map, frameCount, diff);
         summarize(diff);
+        diff.Info = QuantizeInfo(DescribeMap(map, diff.Record), {});
         return diff;
     }
 }

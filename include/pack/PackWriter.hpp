@@ -53,6 +53,8 @@ namespace osubilstm::pack
         std::vector<NoteEvent> events;
         std::vector<NoteSound> sounds;
         std::vector<SliderGeometry> geometry;
+        std::vector<DiffInfo> infos;
+        std::vector<SliderPath> paths;
         std::vector<TimingRecord> timing;
         std::vector<char> strings;
 

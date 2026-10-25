@@ -1,5 +1,7 @@
 #pragma once
 
+#include <core/Config.hpp>
+
 #include <cstdint>
 
 namespace osubilstm::pack
@@ -82,6 +84,34 @@ namespace osubilstm::pack
         uint8_t RepeatConfidence;
     };
 
+    struct DiffInfo
+    {
+        uint8_t Descriptors[config::DESCRIPTOR_SLOTS];
+        uint8_t Tags[config::N_TAGS];
+        uint8_t TagsKnown;
+        uint8_t Reserved[7];
+    };
+
+    struct SliderPath
+    {
+        int16_t Points[2 * config::PATH_POINTS];
+        float Length;
+        uint8_t Count;
+        uint8_t Curve;
+        uint8_t Shape;
+        uint8_t Slides;
+    };
+
+    struct ShapePrototype
+    {
+        float Points[2 * config::PATH_POINTS];
+        float Signature[2 * config::PATH_POINTS];
+        uint32_t Count;
+        uint32_t Curve;
+        uint32_t Members;
+        float Spread;
+    };
+
     struct SetRecord
     {
         uint64_t MfccFirstFrame;
@@ -126,6 +156,9 @@ namespace osubilstm::pack
     static_assert(sizeof(NoteSound) == 4);
     static_assert(sizeof(MusicFrame) == 8);
     static_assert(sizeof(SetRecord) == 32);
+    static_assert(sizeof(DiffInfo) == 64);
+    static_assert(sizeof(SliderPath) == 72);
+    static_assert(sizeof(ShapePrototype) == 272);
     static_assert(sizeof(DiffRecord) == 128);
 
     constexpr int PrimaryType(uint8_t typeMask)
