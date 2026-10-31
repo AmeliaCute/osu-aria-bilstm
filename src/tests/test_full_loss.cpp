@@ -29,7 +29,7 @@ namespace
         int Count;
     };
 
-    constexpr Region REGIONS[] = {{"note", config::OUT_NOTE, 1}, {"type", config::OUT_TYPE, 3}, {"distance", config::OUT_DIST, config::N_DIST_BINS}, {"angle", config::OUT_ANGLE, config::N_ANGLE_BINS}, {"slider direction", config::OUT_SDIR, config::N_ANGLE_BINS}, {"slider length", config::OUT_SLEN, config::N_DIST_BINS}, {"shape", config::OUT_SHAPE, config::N_SHAPE + 1}, {"shape class", config::OUT_SHAPECLS, config::N_SHAPE_CLASSES}, {"hitsounds", config::OUT_NC, config::OUT_SIZE - config::OUT_NC}, {"beat", config::OUT_BEAT, 3}, {"tempo", config::OUT_TEMPO, config::N_TEMPO_CLASSES}, {"density", config::OUT_DENSITY, 1}, {"volume and index", config::OUT_VOLUME, config::N_VOLUME_CLASSES + config::N_SAMPLE_INDEX_CLASSES}, {"slider sounds", config::OUT_BODY_ADD, 2 * config::N_ADDITIONS}, {"knobs", config::OUT_KNOBS, config::N_KNOBS * config::N_KNOB_BINS}};
+    constexpr Region REGIONS[] = {{"note", config::OUT_NOTE, 1}, {"type", config::OUT_TYPE, 3}, {"distance", config::OUT_DIST, config::N_DIST_BINS}, {"angle", config::OUT_ANGLE, config::N_ANGLE_BINS}, {"slider direction", config::OUT_SDIR, config::N_ANGLE_BINS}, {"slider length", config::OUT_SLEN, config::N_DIST_BINS}, {"shape", config::OUT_SHAPE, config::N_SHAPE + 1}, {"shape class", config::OUT_SHAPECLS, config::N_SHAPE_CLASSES}, {"hitsounds", config::OUT_NC, config::OUT_SIZE - config::OUT_NC}, {"beat", config::OUT_BEAT, 3}, {"tempo", config::OUT_TEMPO, config::N_TEMPO_CLASSES}, {"density", config::OUT_DENSITY, 1}, {"volume and index", config::OUT_VOLUME, config::N_VOLUME_CLASSES + config::N_SAMPLE_INDEX_CLASSES}, {"slider sounds", config::OUT_BODY_ADD, 2 * config::N_ADDITIONS}, {"knobs", config::OUT_KNOBS, config::N_KNOBS * config::N_KNOB_BINS}, {"descriptors", config::OUT_DESCRIPTORS, (config::N_DESCRIPTORS - config::N_KNOBS) * config::N_KNOB_BINS}, {"tags", config::OUT_TAGS, config::N_TAGS}, {"repeats and sv", config::OUT_REPEATS, config::N_REPEAT_CLASSES + config::N_SV_CLASSES}, {"path shapes", config::OUT_PATH_SHAPE, config::N_PATH_SHAPES}};
 
     kernels::FrameTarget randomTarget(std::mt19937& random)
     {
@@ -65,6 +65,9 @@ namespace
         target.SampleIndexClass = pick(config::N_SAMPLE_INDEX_CLASSES);
         target.BodyAdditions = pick(8);
         target.EdgeAdditions = pick(8);
+        target.RepeatClass = pick(config::N_REPEAT_CLASSES);
+        target.SvClass = pick(config::N_SV_CLASSES);
+        target.PathShape = uniform(random) < 0.8f ? pick(config::N_PATH_SHAPES) : kernels::NO_PATH_SHAPE;
         return target;
     }
 
@@ -93,7 +96,11 @@ namespace
             {
                 windows[b].Flags = WINDOW_FLAGS[b];
 
-                for(float& knob : windows[b].Knobs) knob = std::uniform_real_distribution<float>(0.0f, 1.0f)(random);
+                for(float& knob : windows[b].Descriptors) knob = std::uniform_real_distribution<float>(0.0f, 1.0f)(random);
+                for(float& tag : windows[b].Tags) tag = std::uniform_real_distribution<float>(0.0f, 1.0f)(random);
+
+                windows[b].HiddenDescriptors = b == 0 ? kernels::ALL_DESCRIPTORS : 0x2AAAAAAu;
+                windows[b].TagState = kernels::DESCRIPTORS_AVAILABLE | kernels::TAGS_KNOWN | kernels::TAGS_HIDDEN;
             }
 
             gpu::ThrowIfFailed(cudaMemcpy(bias.Data(), biases.data(), bias.Bytes(), cudaMemcpyHostToDevice), "bias");
@@ -101,7 +108,7 @@ namespace
             gpu::ThrowIfFailed(cudaMemcpy(states.Data(), windows.data(), states.Bytes(), cudaMemcpyHostToDevice), "states");
         }
 
-        double Evaluate(std::vector<float>* gradient, std::vector<float>* terms)
+        double Evaluate(std::vector<float>* gradient, std::vector<float>* terms, int onlyWindow = -1, int onlyTerm = kernels::LOSS_TOTAL, double termWeight = 1.0)
         {
             gpu::ThrowIfFailed(cudaMemcpy(logits.Data(), Logits.data(), logits.Bytes(), cudaMemcpyHostToDevice), "logits");
             gpu::ThrowIfFailed(cudaMemset(biasGradient.Data(), 0, biasGradient.Bytes()), "bias gradient");
@@ -129,7 +136,7 @@ namespace
 
             double total = 0.0;
 
-            for(int b = 0; b < BATCH; ++b) total += values[static_cast<size_t>(b) * kernels::LOSS_TERMS + kernels::LOSS_TOTAL];
+            for(int b = 0; b < BATCH; ++b) total += onlyWindow < 0 || onlyWindow == b ? termWeight * values[static_cast<size_t>(b) * kernels::LOSS_TERMS + onlyTerm] : 0.0;
 
             return total / BATCH;
         }
@@ -179,12 +186,16 @@ int main()
     {
         const float original = problem.Logits[index];
         problem.Logits[index] = original + STEP;
-        const double above = problem.Evaluate(nullptr, nullptr);
+        const int window = static_cast<int>(index / ROWS) % BATCH;
+        const int row = static_cast<int>(index % ROWS);
+        const bool tag = row >= config::OUT_TAGS && row < config::OUT_TAGS + config::N_TAGS;
+        const int term = tag ? kernels::LOSS_TAGS : kernels::LOSS_TOTAL;
+        const double weight = tag ? config::TAG_W : 1.0;
+        const double above = problem.Evaluate(nullptr, nullptr, window, term, weight);
         problem.Logits[index] = original - STEP;
-        const double below = problem.Evaluate(nullptr, nullptr);
+        const double below = problem.Evaluate(nullptr, nullptr, window, term, weight);
         problem.Logits[index] = original;
         const double numeric = (above - below) / (2.0 * STEP);
-        const int row = static_cast<int>(index % ROWS);
 
         for(size_t r = 0; r < std::size(REGIONS); ++r)
         {

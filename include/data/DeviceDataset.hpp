@@ -47,6 +47,9 @@ namespace osubilstm::data
         gpu::DeviceBuffer<pack::MusicFrame> music;
         gpu::PinnedBuffer<pack::MusicFrame> hostMusic;
         gpu::DeviceBuffer<pack::NoteSound> sounds;
+        gpu::DeviceBuffer<pack::DiffInfo> infos;
+        gpu::DeviceBuffer<uint8_t> pathShapes;
+        gpu::DeviceBuffer<uint8_t> mirroredShapes;
         gpu::DeviceBuffer<pack::NoteEvent> events;
         gpu::DeviceBuffer<pack::SliderGeometry> geometry;
         gpu::DeviceBuffer<pack::TimingRecord> timing;

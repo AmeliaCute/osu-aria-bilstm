@@ -3,6 +3,7 @@
 #include <gpu/Check.hpp>
 #include <gpu/Stream.hpp>
 #include <pack/PackWriter.hpp>
+#include <pack/ShapeClusters.hpp>
 
 #include <algorithm>
 #include <array>
@@ -27,6 +28,39 @@ namespace osubilstm::data
         }
 
         constexpr size_t HOST_SHARE_DIVISOR = 2;
+
+        std::vector<uint8_t> pathShapesOf(const pack::PackReader& pack)
+        {
+            std::vector<uint8_t> shapes;
+
+            if(pack.Prototypes().empty()) return shapes;
+
+            shapes.reserve(pack.Paths().size());
+
+            for(const pack::SliderPath& path : pack.Paths()) shapes.push_back(path.Count > 0 ? path.Shape : kernels::NO_PATH_SHAPE);
+
+            return shapes;
+        }
+
+        std::vector<uint8_t> mirroredShapesOf(const pack::PackReader& pack)
+        {
+            std::vector<uint8_t> mirrored;
+
+            for(const pack::ShapePrototype& prototype : pack.Prototypes())
+            {
+                osu::PathSignature signature{};
+
+                for(int k = 0; k < osu::PATH_SAMPLES; ++k)
+                {
+                    signature[2 * k] = prototype.Signature[2 * k];
+                    signature[2 * k + 1] = -prototype.Signature[2 * k + 1];
+                }
+
+                mirrored.push_back(static_cast<uint8_t>(pack::NearestShape(signature, pack.Prototypes())));
+            }
+
+            return mirrored;
+        }
 
         bool fitsOnDevice(size_t bytes, size_t reservedBytes)
         {
@@ -71,6 +105,11 @@ namespace osubilstm::data
         diffs = upload(pack.Diffs(), deviceBytes);
         sets = upload(pack.Sets(), deviceBytes);
         sounds = upload(pack.Sounds(), deviceBytes);
+        infos = upload(pack.Infos(), deviceBytes);
+        const std::vector<uint8_t> shapes = pathShapesOf(pack);
+        const std::vector<uint8_t> mirrored = mirroredShapesOf(pack);
+        pathShapes = upload(std::span<const uint8_t>(shapes), deviceBytes);
+        mirroredShapes = upload(std::span<const uint8_t>(mirrored), deviceBytes);
         if(residency == Residency::Device)
         {
             mfcc = gpu::DeviceBuffer<int8_t>(header.MfccBytes);
@@ -95,6 +134,9 @@ namespace osubilstm::data
         view.Diffs = diffs.Data();
         view.Sets = sets.Data();
         view.Sounds = pack.Sounds().empty() ? nullptr : sounds.Data();
+        view.Infos = pack.Infos().empty() ? nullptr : infos.Data();
+        view.PathShapes = shapes.empty() ? nullptr : pathShapes.Data();
+        view.MirroredShapes = mirrored.empty() ? nullptr : mirroredShapes.Data();
         view.Mfcc = residency == Residency::Device ? mfcc.Data() : (residency == Residency::PinnedHost ? hostMfcc.DeviceView() : nullptr);
         view.Music = header.MusicBytes == 0 || residency == Residency::Streamed ? nullptr : (residency == Residency::Device ? music.Data() : hostMusic.DeviceView());
         uploadSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();

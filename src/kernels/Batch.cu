@@ -65,7 +65,6 @@ namespace osubilstm::kernels
             if(uniformAt(seed, 10) < augment.StarHiddenProbability) flags |= WINDOW_STAR_HIDDEN;
             if(!(flags & WINDOW_DRAFT) && uniformAt(seed, 11) < augment.TimingHiddenProbability) flags |= WINDOW_TIMING_HIDDEN;
             if((flags & WINDOW_DRAFT) && uniformAt(seed, 12) < augment.FixProbability) flags |= WINDOW_FIX;
-            if(!(flags & WINDOW_DRAFT) && uniformAt(seed, 15) < augment.KnobHiddenProbability) flags |= WINDOW_KNOBS_HIDDEN;
 
             return flags;
         }
@@ -80,6 +79,39 @@ namespace osubilstm::kernels
             state.KeepGeometry = 1.0f;
             state.SpanStart = state.Start + static_cast<uint32_t>(offset);
             state.SpanEnd = state.SpanStart + static_cast<uint32_t>(length);
+        }
+
+        __device__ uint32_t hiddenDescriptors(const AugmentSettings& augment, const WindowState& state)
+        {
+            if(!augment.Enabled) return augment.ForceKnobsHidden ? ALL_DESCRIPTORS : augment.ForceHiddenDescriptors;
+            if(state.Flags & WINDOW_DRAFT) return 0u;
+
+            const float draw = uniformAt(state.Seed, 15);
+
+            if(draw < augment.KnobHiddenProbability) return ALL_DESCRIPTORS;
+            if(draw >= augment.KnobHiddenProbability + augment.DescriptorSubsetProbability) return 0u;
+
+            uint32_t mask = 0u;
+
+            for(int k = 0; k < config::N_DESCRIPTORS; ++k) mask |= uniformAt(state.Seed, 32 + k) < static_cast<float>(config::DESCRIPTOR_SUBSET_SHARE) ? 1u << k : 0u;
+
+            return mask;
+        }
+
+        __device__ void fillDescriptors(const DatasetView& data, const pack::DiffRecord& diff, const AugmentSettings& augment, WindowState& state)
+        {
+            const pack::DiffInfo* info = data.Infos ? data.Infos + state.Diff : nullptr;
+            state.Descriptors[0] = static_cast<float>(ClampUnit(diff.Density / config::DENSITY_MAX));
+
+            for(int k = 0; k < config::N_STYLE; ++k) state.Descriptors[1 + k] = static_cast<float>(ClampUnit(diff.Style[k]));
+            for(int k = config::N_LEGACY_KNOBS; k < config::N_DESCRIPTORS; ++k) state.Descriptors[k] = info ? info->Descriptors[k] / 255.0f : 0.0f;
+            for(int t = 0; t < config::N_TAGS; ++t) state.Tags[t] = info ? info->Tags[t] / 255.0f : 0.0f;
+
+            state.TagState = (info ? DESCRIPTORS_AVAILABLE : 0u) | (info && info->TagsKnown ? TAGS_KNOWN : 0u);
+            const bool hideTags = augment.Enabled ? uniformAt(state.Seed, 16) < augment.TagHiddenProbability : augment.ForceTagsHidden != 0;
+            state.TagState |= (state.TagState & TAGS_KNOWN) && hideTags ? TAGS_HIDDEN : 0u;
+            state.HiddenDescriptors = hiddenDescriptors(augment, state);
+            state.Flags |= state.HiddenDescriptors == ALL_DESCRIPTORS ? WINDOW_KNOBS_HIDDEN : 0u;
         }
 
         __global__ void setupWindows(DatasetView data, StepSource source, BatchLayout layout, AugmentSettings augment, WindowState* states)
@@ -113,9 +145,7 @@ namespace osubilstm::kernels
 
             if(state.Flags & WINDOW_FIX) placeFixSpan(data, diff, state);
 
-            state.Knobs[0] = static_cast<float>(ClampUnit(diff.Density / config::DENSITY_MAX));
-
-            for(int k = 0; k < config::N_STYLE; ++k) state.Knobs[1 + k] = static_cast<float>(ClampUnit(diff.Style[k]));
+            fillDescriptors(data, diff, augment, state);
 
             states[window] = state;
         }
@@ -313,18 +343,37 @@ namespace osubilstm::kernels
             music[7] = frame.RepeatConfidence / 255.0f;
         }
 
-        __device__ void knobRows(const WindowState& state, const BatchLayout& layout, float* values)
+        __device__ void descriptorRows(const WindowState& state, const BatchLayout& layout, float* values)
         {
             if(layout.InputRows <= config::KNOB_KNOWN_ROW) return;
 
-            const bool hidden = (state.Flags & WINDOW_KNOBS_HIDDEN) != 0;
-            values[config::KNOB_KNOWN_ROW] = hidden ? 0.0f : 1.0f;
+            const uint32_t hidden = state.HiddenDescriptors;
 
-            if(!hidden) return;
+            if(hidden & 1u) values[config::DENSITY_ROW] = 0.0f;
 
-            values[config::DENSITY_ROW] = 0.0f;
+            for(int k = 0; k < config::N_STYLE; ++k)
+            {
+                if(hidden & (1u << (1 + k))) values[config::STYLE_ROW + k] = 0.0f;
+            }
 
-            for(int k = 0; k < config::N_STYLE; ++k) values[config::STYLE_ROW + k] = 0.0f;
+            values[config::KNOB_KNOWN_ROW] = (hidden & LEGACY_KNOB_MASK) == 0u ? 1.0f : 0.0f;
+
+            if(layout.InputRows <= config::DESCRIPTOR_ROW) return;
+
+            const bool available = (state.TagState & DESCRIPTORS_AVAILABLE) != 0;
+
+            for(int k = 0; k < config::N_DESCRIPTORS; ++k)
+            {
+                const bool known = !(hidden & (1u << k)) && (k < config::N_LEGACY_KNOBS || available);
+                values[config::DESCRIPTOR_KNOWN_ROW + k] = known ? 1.0f : 0.0f;
+
+                if(known && k >= config::N_LEGACY_KNOBS) values[config::DESCRIPTOR_ROW + k - config::N_LEGACY_KNOBS] = state.Descriptors[k];
+            }
+
+            const bool tags = (state.TagState & TAGS_KNOWN) && !(state.TagState & TAGS_HIDDEN);
+            values[config::TAG_KNOWN_ROW] = tags ? 1.0f : 0.0f;
+
+            for(int t = 0; t < config::N_TAGS && tags; ++t) values[config::TAG_ROW + t] = state.Tags[t];
         }
 
         __device__ void starRows(const pack::DiffRecord& diff, const WindowState& state, float* star)
@@ -365,7 +414,7 @@ namespace osubilstm::kernels
                 if(layout.InputRows <= config::RHYTHM_INPUT_SIZE) return finishColumn(state, layout, frame, values, column);
 
                 musicRows(data, state, songFrame, values + config::MUSIC_ROW);
-                knobRows(state, layout, values);
+                descriptorRows(state, layout, values);
                 starRows(diff, state, values + config::STAR_ROW);
                 draftRows(data, state, frame, values[config::BPM_ROW], values + config::DRAFT_ROW);
             }
@@ -418,6 +467,12 @@ namespace osubilstm::kernels
             target.Flags |= TARGET_PRIMARY_SLIDER;
             target.SliderLengthBin = static_cast<uint8_t>(code.LengthBin);
             target.SliderDuration = geometry ? static_cast<float>(geometry->SpanQ / pack::SPAN_QUANT) : 0.0f;
+            target.RepeatClass = static_cast<uint8_t>(geometry ? min(max(static_cast<int>(geometry->Slides), 1), config::N_REPEAT_CLASSES) - 1 : 0);
+            const double velocity = geometry && geometry->VelocityQ > 0 ? geometry->VelocityQ / pack::VELOCITY_QUANT : 1.0;
+            target.SvClass = static_cast<uint8_t>(min(max(static_cast<int>(llround((log2(velocity) - config::SV_LOG_MIN) / config::SV_LOG_STEP)), 0), config::N_SV_CLASSES - 1));
+            const bool mirrored = ((state.Flags & WINDOW_FLIP_X) != 0) != ((state.Flags & WINDOW_FLIP_Y) != 0);
+            const uint8_t shape = data.PathShapes && event.GeometrySlot != pack::NO_GEOMETRY ? data.PathShapes[diff.FirstGeometry + event.GeometrySlot] : NO_PATH_SHAPE;
+            target.PathShape = shape != NO_PATH_SHAPE && mirrored && data.MirroredShapes ? data.MirroredShapes[shape] : shape;
 
             if(!code.ShapeValid) return;
 

@@ -37,6 +37,10 @@ namespace osubilstm::kernels
         LOSS_SAMPLE_INDEX,
         LOSS_SLIDER_SOUNDS,
         LOSS_KNOBS,
+        LOSS_TAGS,
+        LOSS_REPEATS,
+        LOSS_SV,
+        LOSS_PATH_SHAPE,
         LOSS_TERMS
     };
 

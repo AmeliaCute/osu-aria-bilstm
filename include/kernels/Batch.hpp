@@ -33,6 +33,12 @@ namespace osubilstm::kernels
     inline constexpr uint8_t FRAME_KIAI = 4;
     inline constexpr uint8_t FRAME_TIMED = 8;
     inline constexpr uint8_t FRAME_VALID = 16;
+    inline constexpr uint32_t TAGS_KNOWN = 1;
+    inline constexpr uint32_t TAGS_HIDDEN = 2;
+    inline constexpr uint32_t DESCRIPTORS_AVAILABLE = 4;
+    inline constexpr uint32_t ALL_DESCRIPTORS = (1u << config::N_DESCRIPTORS) - 1u;
+    inline constexpr uint32_t LEGACY_KNOB_MASK = (1u << config::N_LEGACY_KNOBS) - 1u;
+    inline constexpr uint8_t NO_PATH_SHAPE = 255;
 
     inline constexpr uint8_t TARGET_NOTE = 1;
     inline constexpr uint8_t TARGET_POSITION_MASK = 2;
@@ -55,6 +61,9 @@ namespace osubilstm::kernels
         const pack::SetRecord* Sets = nullptr;
         const pack::MusicFrame* Music = nullptr;
         const pack::NoteSound* Sounds = nullptr;
+        const pack::DiffInfo* Infos = nullptr;
+        const uint8_t* PathShapes = nullptr;
+        const uint8_t* MirroredShapes = nullptr;
         int StreamedWindow = 0;
     };
 
@@ -79,7 +88,10 @@ namespace osubilstm::kernels
         float KeepGeometry;
         uint32_t SpanStart;
         uint32_t SpanEnd;
-        float Knobs[config::N_KNOBS];
+        float Descriptors[config::N_DESCRIPTORS];
+        float Tags[config::N_TAGS];
+        uint32_t HiddenDescriptors;
+        uint32_t TagState;
         uint64_t Seed;
     };
 
@@ -91,6 +103,8 @@ namespace osubilstm::kernels
         int ForceTimingHidden = 0;
         int TrainKnownNotes = 0;
         int ForceKnobsHidden = 0;
+        uint32_t ForceHiddenDescriptors = 0;
+        int ForceTagsHidden = 0;
         float NoiseProbability = static_cast<float>(config::NOISE_PROB);
         float NoiseSigma = config::NOISE_SIGMA;
         float MirrorProbability = static_cast<float>(config::MIRROR_PROB);
@@ -102,6 +116,8 @@ namespace osubilstm::kernels
         float TimingHiddenProbability = static_cast<float>(config::TIMING_HIDDEN_PROB);
         float FixProbability = static_cast<float>(config::FIX_MODE_PROB);
         float KnobHiddenProbability = static_cast<float>(config::KNOB_HIDDEN_PROB);
+        float DescriptorSubsetProbability = static_cast<float>(config::DESCRIPTOR_SUBSET_PROB);
+        float TagHiddenProbability = static_cast<float>(config::TAG_HIDDEN_PROB);
         uint64_t Seed = 0;
     };
 
@@ -141,7 +157,9 @@ namespace osubilstm::kernels
         uint8_t SampleIndexClass;
         uint8_t BodyAdditions;
         uint8_t EdgeAdditions;
-        uint8_t Spare[3];
+        uint8_t RepeatClass;
+        uint8_t SvClass;
+        uint8_t PathShape;
     };
 
     static_assert(sizeof(FrameTarget) == 48);
