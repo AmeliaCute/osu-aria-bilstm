@@ -1,5 +1,6 @@
 #include <osu/BeatmapWriter.hpp>
 #include <osu/OszWriter.hpp>
+#include <pack/MapDescriptors.hpp>
 #include <pack/NoteEncoder.hpp>
 #include <pack/PackReader.hpp>
 
@@ -63,12 +64,26 @@ namespace osubilstm::infer
                 prior.Style[config::STYLE_STREAMS] = static_cast<float>(options.StreamShare.value_or(prior.Style[config::STYLE_STREAMS]));
                 prior.Style[config::STYLE_SPACING] = static_cast<float>(options.SpacingPx ? *options.SpacingPx / config::STYLE_SPACING_PX : prior.Style[config::STYLE_SPACING]);
                 log(std::format("[song] {} : {:.1f} s, {} frames; prior from {} difficulties near {:.2f} stars", song.AudioPath.filename().string(), song.DurationMs() / 1000.0, song.Frames, prior.Samples, options.Stars));
+                initialiseInfo();
                 logStyle("star prior");
             }
 
             void logStyle(const char* source) const
             {
                 log(std::format("[style] {}: density {:.2f} notes/beat, sliders {:.0f} %, triplets {:.0f} %, streams {:.0f} %, spacing {:.0f} px", source, density, 100.0 * prior.Style[config::STYLE_SLIDERS], 100.0 * prior.Style[config::STYLE_TRIPLETS], 100.0 * prior.Style[config::STYLE_STREAMS], prior.Style[config::STYLE_SPACING] * config::STYLE_SPACING_PX));
+
+                if(!predictor.PredictsDescriptors()) return;
+
+                std::string line;
+
+                for(int k = config::N_LEGACY_KNOBS; k < config::N_DESCRIPTORS; ++k) line += std::format("{}{} {:.2f}", line.empty() ? "" : ", ", pack::DescriptorName(k), info.Descriptors[k] / 255.0);
+
+                log("[style] " + line);
+            }
+
+            int knobRow(int knob) const
+            {
+                return knob < config::N_KNOBS ? config::OUT_KNOBS + knob * config::N_KNOB_BINS : config::OUT_DESCRIPTORS + (knob - config::N_KNOBS) * config::N_KNOB_BINS;
             }
 
             double chooseKnob(const FrameOutputs& outputs, int knob)
@@ -77,7 +92,7 @@ namespace osubilstm::infer
 
                 for(int t = 0; t < outputs.Frames(); ++t)
                 {
-                    const float* logits = outputs.Row(t) + config::OUT_KNOBS + knob * config::N_KNOB_BINS;
+                    const float* logits = outputs.Row(t) + knobRow(knob);
                     const float largest = *std::max_element(logits, logits + config::N_KNOB_BINS);
                     double sum = 0.0;
 
@@ -106,19 +121,66 @@ namespace osubilstm::infer
                 return 1.0;
             }
 
+            bool userDescriptor(int knob) const
+            {
+                const std::optional<double> legacy[config::N_LEGACY_KNOBS] = {options.Density, options.SliderShare, options.TripletShare, options.StreamShare, options.SpacingPx};
+                return (knob < config::N_LEGACY_KNOBS && legacy[knob]) || options.Descriptors.contains(pack::DescriptorName(knob));
+            }
+
+            uint32_t hiddenDescriptors() const
+            {
+                uint32_t mask = 0u;
+
+                for(int k = 0; k < config::N_DESCRIPTORS; ++k) mask |= userDescriptor(k) ? 0u : 1u << k;
+
+                return mask;
+            }
+
+            void setDescriptor(int knob, double value)
+            {
+                info.Descriptors[knob] = static_cast<uint8_t>(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
+
+                if(knob == 0) density = value * config::DENSITY_MAX;
+                if(knob > 0 && knob < config::N_LEGACY_KNOBS) prior.Style[knob - 1] = static_cast<float>(value);
+            }
+
+            void initialiseInfo()
+            {
+                setDescriptor(0, density / config::DENSITY_MAX);
+
+                for(int k = 0; k < config::N_STYLE; ++k) setDescriptor(1 + k, prior.Style[k]);
+
+                for(const auto& [name, value] : options.Descriptors)
+                {
+                    for(int k = 0; k < config::N_DESCRIPTORS; ++k)
+                    {
+                        if(name == pack::DescriptorName(k)) setDescriptor(k, value);
+                    }
+                }
+
+                std::vector<pack::TagVote> votes;
+
+                for(const std::string& tag : options.Tags)
+                {
+                    for(int t = 0; t < config::N_TAGS; ++t)
+                    {
+                        if(tag == pack::TagName(t)) votes.push_back({config::TAG_IDS[t], 1});
+                    }
+                }
+
+                pack::ApplyTagVotes(info, votes);
+            }
+
             void predictStyle(const FrameOutputs& outputs)
             {
                 if(!predictor.PredictsKnobs()) return;
 
-                std::array<double, config::N_KNOBS> knobs{};
+                const int count = predictor.PredictsDescriptors() ? config::N_DESCRIPTORS : config::N_KNOBS;
 
-                for(int k = 0; k < config::N_KNOBS; ++k) knobs[k] = chooseKnob(outputs, k);
-
-                if(!options.Density) density = knobs[0] * config::DENSITY_MAX;
-                if(!options.SliderShare) prior.Style[config::STYLE_SLIDERS] = static_cast<float>(knobs[1 + config::STYLE_SLIDERS]);
-                if(!options.TripletShare) prior.Style[config::STYLE_TRIPLETS] = static_cast<float>(knobs[1 + config::STYLE_TRIPLETS]);
-                if(!options.StreamShare) prior.Style[config::STYLE_STREAMS] = static_cast<float>(knobs[1 + config::STYLE_STREAMS]);
-                if(!options.SpacingPx) prior.Style[config::STYLE_SPACING] = static_cast<float>(knobs[1 + config::STYLE_SPACING]);
+                for(int k = 0; k < count; ++k)
+                {
+                    if(!userDescriptor(k)) setDescriptor(k, chooseKnob(outputs, k));
+                }
 
                 report.StyleFromMusic = true;
                 logStyle("read from the music");
@@ -145,6 +207,7 @@ namespace osubilstm::infer
             Predictor predictor;
             std::mt19937 random;
             double density = 1.6;
+            pack::DiffInfo info{};
             std::vector<TempoSection> sections;
             std::vector<KiaiRange> kiai;
             std::vector<double> times;
@@ -156,16 +219,48 @@ namespace osubilstm::infer
                 return std::ranges::any_of(kiai, [timeMs](const KiaiRange& range) { return timeMs >= range.StartMs - 1.0 && timeMs < range.EndMs - 1.0; });
             }
 
-            std::vector<osu::TimingPoint> timingPoints() const
+            double velocityAt(double timeMs, bool placed) const
+            {
+                double velocity = 1.0;
+
+                for(const PlacedNote& note : notes)
+                {
+                    if(!placed || note.Object.TimeMs > timeMs + 0.5) break;
+                    if(note.Object.Type == osu::HitType::Slider) velocity = note.Velocity;
+                }
+
+                return velocity;
+            }
+
+            std::vector<osu::TimingPoint> timingPoints(bool placed) const
             {
                 std::vector<osu::TimingPoint> points;
+                const int volume = static_cast<int>(TIMING_VOLUME);
+                auto green = [&](double timeMs, double velocity) {
+                    return osu::TimingPoint{timeMs, -100.0 / velocity, SectionAt(sections, timeMs).Meter, 0, 0, volume, false, kiaiAt(timeMs) ? 1 : 0};
+                };
 
-                for(const TempoSection& section : sections) points.push_back({section.OffsetMs, section.BeatMs(), section.Meter, 0, 0, static_cast<int>(TIMING_VOLUME), true, kiaiAt(section.OffsetMs) ? 1 : 0});
+                for(const TempoSection& section : sections)
+                {
+                    points.push_back({section.OffsetMs, section.BeatMs(), section.Meter, 0, 0, volume, true, kiaiAt(section.OffsetMs) ? 1 : 0});
+
+                    if(placed && velocityAt(section.OffsetMs, placed) != 1.0) points.push_back(green(section.OffsetMs, velocityAt(section.OffsetMs, placed)));
+                }
 
                 for(const KiaiRange& range : kiai)
                 {
-                    points.push_back({range.StartMs, -100.0, SectionAt(sections, range.StartMs).Meter, 0, 0, static_cast<int>(TIMING_VOLUME), false, 1});
-                    points.push_back({range.EndMs, -100.0, SectionAt(sections, range.EndMs).Meter, 0, 0, static_cast<int>(TIMING_VOLUME), false, 0});
+                    points.push_back(green(range.StartMs, velocityAt(range.StartMs, placed)));
+                    points.push_back(green(range.EndMs, velocityAt(range.EndMs, placed)));
+                }
+
+                double current = 1.0;
+
+                for(const PlacedNote& note : notes)
+                {
+                    if(!placed || note.Object.Type != osu::HitType::Slider || note.Velocity == current) continue;
+
+                    current = note.Velocity;
+                    points.push_back(green(note.Object.TimeMs, current));
                 }
 
                 std::ranges::stable_sort(points, [](const osu::TimingPoint& a, const osu::TimingPoint& b) { return a.OffsetMs < b.OffsetMs || (a.OffsetMs == b.OffsetMs && a.Uninherited && !b.Uninherited); });
@@ -185,7 +280,7 @@ namespace osubilstm::infer
                 map.SliderMultiplier = options.SliderMultiplier.value_or(prior.SliderMultiplier);
                 map.SliderTickRate = prior.SliderTickRate;
 
-                if(content != Content::Empty) map.TimingPoints = timingPoints();
+                if(content != Content::Empty) map.TimingPoints = timingPoints(content == Content::Placed);
 
                 if(content == Content::Placeholders)
                 {
@@ -215,6 +310,7 @@ namespace osubilstm::infer
                 diff.Record.Density = static_cast<float>(density);
                 diff.Record.StarRating = static_cast<float>(options.Stars);
                 std::ranges::copy(prior.Style, diff.Record.Style);
+                diff.Info = info;
                 return diff;
             }
 
@@ -225,7 +321,7 @@ namespace osubilstm::infer
 
             void detectTiming()
             {
-                const FrameOutputs outputs = predictor.RunSong(encode(Content::Empty), {true, false, true}, 0.0f);
+                const FrameOutputs outputs = predictor.RunSong(encode(Content::Empty), {true, false, !predictor.PredictsDescriptors(), predictor.PredictsDescriptors() ? hiddenDescriptors() : 0u}, 0.0f);
                 predictStyle(outputs);
 
                 if(options.Bpm && options.OffsetMs) sections = {{0.0, *options.Bpm, *options.OffsetMs, 4}};
@@ -243,7 +339,7 @@ namespace osubilstm::infer
 
             void pickRhythm()
             {
-                const FrameOutputs outputs = predictor.RunSong(encode(Content::Timing), {false, false, false}, 0.0f);
+                const FrameOutputs outputs = predictor.RunSong(encode(Content::Timing), {false, false, false, 0u}, 0.0f);
                 RhythmSettings settings;
                 settings.Density = density;
                 settings.MinimumGapBeats = options.Stars < 2.0 ? 0.5 : (options.Stars >= 5.5 ? 1.0 / 6.0 : 0.25);
@@ -306,6 +402,8 @@ namespace osubilstm::infer
                 settings.Temperature = 0.6 + 0.8 * options.Creativity;
                 settings.SliderMultiplier = options.SliderMultiplier.value_or(prior.SliderMultiplier);
                 settings.MaxDivisor = options.Stars < 3.0 ? 4 : 8;
+                settings.Extended = predictor.PredictsDescriptors();
+                settings.Prototypes = pack.Prototypes();
                 return settings;
             }
 
@@ -327,7 +425,7 @@ namespace osubilstm::infer
 
             void placeAll()
             {
-                const FrameOutputs outputs = predictor.RunSong(encode(Content::Placeholders), {false, true, false}, 0.0f);
+                const FrameOutputs outputs = predictor.RunSong(encode(Content::Placeholders), {false, true, false, 0u}, 0.0f);
                 const PlacementSettings settings = placementSettings();
                 PlacementContext context;
                 notes.clear();
@@ -505,7 +603,7 @@ namespace osubilstm::infer
 
                     for(osu::ControlPoint& point : note.Object.ControlPoints) point = {moveX(point.X), moveY(point.Y)};
 
-                    if(objectEndMs(note.Object) > slotFor(i).NextTimeMs - SectionAt(sections, times[i]).BeatMs() / 8.0) return {};
+                    if(objectEndMs(note.Object, note.Velocity) > slotFor(i).NextTimeMs - SectionAt(sections, times[i]).BeatMs() / 8.0) return {};
 
                     chain.push_back(std::move(note));
                 }
@@ -513,12 +611,12 @@ namespace osubilstm::infer
                 return chain;
             }
 
-            double objectEndMs(const osu::HitObject& object) const
+            double objectEndMs(const osu::HitObject& object, double velocity) const
             {
                 if(object.Type == osu::HitType::Spinner) return object.EndTimeMs;
                 if(object.Type != osu::HitType::Slider) return object.TimeMs;
 
-                return object.TimeMs + object.Length / (placementSettings().SliderMultiplier * 100.0) * SectionAt(sections, object.TimeMs).BeatMs();
+                return object.TimeMs + object.Length * std::max(1, object.Slides) / (placementSettings().SliderMultiplier * 100.0 * velocity) * SectionAt(sections, object.TimeMs).BeatMs();
             }
 
             bool reusePattern(const FrameOutputs& outputs, const Span& span, double currentScore, double speedLimit)
@@ -591,7 +689,7 @@ namespace osubilstm::infer
 
                 if(requests.empty()) return;
 
-                const std::vector<FrameOutputs> outputs = predictor.RunWindows(encode(Content::Placed), {false, true, false}, requests);
+                const std::vector<FrameOutputs> outputs = predictor.RunWindows(encode(Content::Placed), {false, true, false, 0u}, requests);
                 const double speedLimit = maximumSpeed();
                 std::vector<double> scores;
 

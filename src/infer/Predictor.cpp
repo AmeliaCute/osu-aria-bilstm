@@ -87,6 +87,7 @@ namespace osubilstm::infer
         std::vector<pack::NoteSound> noteSounds = diff.Sounds;
         noteSounds.resize(diff.Events.size());
         uploadInto(sounds, noteSounds);
+        uploadInto(infos, std::vector<pack::DiffInfo>{diff.Info});
         kernels::DatasetView view;
         view.Mfcc = mfcc.Data();
         view.Events = events.Data();
@@ -96,6 +97,7 @@ namespace osubilstm::infer
         view.Sets = sets.Data();
         view.Music = music.Data();
         view.Sounds = sounds.Data();
+        view.Infos = infos.Data();
         return view;
     }
 
@@ -111,6 +113,7 @@ namespace osubilstm::infer
         augment.ForceContext = mode.Draft ? 1 : 0;
         augment.ForceTimingHidden = mode.TimingHidden ? 1 : 0;
         augment.ForceKnobsHidden = mode.KnobsHidden && PredictsKnobs() ? 1 : 0;
+        augment.ForceHiddenDescriptors = mode.HiddenDescriptors;
         const kernels::StepSource source{windowTable.Data(), counters.Data(), counters.Data() + 1};
         kernels::LaunchWindowSetup(view, source, layout(), augment, states.Data(), stream.Get());
         std::vector<kernels::WindowState> windowStates(static_cast<size_t>(batch));

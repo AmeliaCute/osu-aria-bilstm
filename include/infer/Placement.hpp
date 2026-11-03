@@ -1,9 +1,11 @@
 #pragma once
 
+#include <core/PackFormat.hpp>
 #include <osu/Beatmap.hpp>
 
 #include <infer/Tempo.hpp>
 #include <random>
+#include <span>
 #include <vector>
 
 namespace osubilstm::infer
@@ -13,6 +15,8 @@ namespace osubilstm::infer
         double Temperature = 0.9;
         double SliderMultiplier = 1.4;
         int MaxDivisor = 8;
+        bool Extended = false;
+        std::span<const pack::ShapePrototype> Prototypes;
     };
 
     struct PlacementContext
@@ -36,6 +40,7 @@ namespace osubilstm::infer
         double ExitX = 0.0;
         double ExitY = 0.0;
         double LogProbability = 0.0;
+        double Velocity = 1.0;
     };
 
     PlacedNote PlaceNote(const float* row, const PlacementContext& context, const NoteSlot& slot, const std::vector<TempoSection>& sections, const PlacementSettings& settings, std::mt19937& random);

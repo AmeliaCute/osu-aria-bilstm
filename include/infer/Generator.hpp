@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <infer/Tempo.hpp>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -27,6 +28,8 @@ namespace osubilstm::infer
         std::optional<double> TripletShare;
         std::optional<double> StreamShare;
         std::optional<double> SpacingPx;
+        std::map<std::string, double> Descriptors;
+        std::vector<std::string> Tags;
         std::optional<double> Bpm;
         std::optional<double> OffsetMs;
         double Creativity = 0.5;

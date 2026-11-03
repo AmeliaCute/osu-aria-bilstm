@@ -29,6 +29,7 @@ namespace osubilstm::infer
         bool TimingHidden = false;
         bool Draft = false;
         bool KnobsHidden = false;
+        uint32_t HiddenDescriptors = 0;
     };
 
     class FrameOutputs
@@ -62,7 +63,9 @@ namespace osubilstm::infer
 
         int Rows() const { return shape.OutputRows; }
 
-        bool PredictsKnobs() const { return shape.OutputRows >= config::OUT_FULL_SIZE; }
+        bool PredictsKnobs() const { return shape.OutputRows >= config::OUT_KNOB_STAGE_SIZE; }
+
+        bool PredictsDescriptors() const { return shape.OutputRows >= config::OUT_FULL_SIZE; }
 
         int Window() const { return config::WINDOW_SIZE; }
 
@@ -84,6 +87,7 @@ namespace osubilstm::infer
         gpu::DeviceBuffer<pack::SliderGeometry> geometry;
         gpu::DeviceBuffer<pack::TimingRecord> timing;
         gpu::DeviceBuffer<pack::NoteSound> sounds;
+        gpu::DeviceBuffer<pack::DiffInfo> infos;
         gpu::DeviceBuffer<kernels::WindowRef> windowTable;
         gpu::DeviceBuffer<kernels::WindowState> states;
         gpu::DeviceBuffer<unsigned char> inputs;

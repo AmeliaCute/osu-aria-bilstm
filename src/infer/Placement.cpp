@@ -1,4 +1,5 @@
 #include <kernels/HostMath.hpp>
+#include <osu/SliderPath.hpp>
 
 #include <algorithm>
 #include <array>
@@ -251,8 +252,100 @@ namespace osubilstm::infer
             return end - slot.TimeMs >= SLIDER_GAP_BEATS * beatMs - 1.0 ? end : -1.0;
         }
 
+        bool pathInside(const osu::HitObject& object)
+        {
+            const std::vector<osu::PathPoint> path = osu::EvaluateSliderPath(object);
+            return std::ranges::all_of(path, [](const osu::PathPoint& point) { return inside(point.X, point.Y); });
+        }
+
+        osu::HitObject prototypeSlider(const pack::ShapePrototype& prototype, int headX, int headY, double direction, double length)
+        {
+            const double cosine = std::cos(direction);
+            const double sine = std::sin(direction);
+            osu::HitObject object;
+            object.X = headX;
+            object.Y = headY;
+            object.Type = osu::HitType::Slider;
+            object.Curve = static_cast<char>(prototype.Curve);
+            object.Length = length;
+
+            for(uint32_t k = 0; k < prototype.Count; ++k)
+            {
+                const double u = prototype.Points[2 * k] * length;
+                const double v = prototype.Points[2 * k + 1] * length;
+                object.ControlPoints.push_back({std::round(headX + u * cosine - v * sine), std::round(headY + u * sine + v * cosine)});
+            }
+
+            return object;
+        }
+
+        struct SliderTiming
+        {
+            int Repeats;
+            double Velocity;
+            double PassBeats;
+        };
+
+        SliderTiming extendedTiming(const float* row, const NoteSlot& slot, const std::vector<TempoSection>& sections, double beatMs, const PlacementSettings& settings, double temperature, std::mt19937& random, double& logProbability)
+        {
+            const std::vector<double> repeats = softmax(row + config::OUT_REPEATS, config::N_REPEAT_CLASSES);
+            const std::vector<double> velocities = softmax(row + config::OUT_SV, config::N_SV_CLASSES);
+            int repeatClass = std::max(0, sampleIndex(repeats, std::vector<char>(config::N_REPEAT_CLASSES, 1), temperature, random));
+            const int velocityClass = std::max(0, sampleIndex(velocities, std::vector<char>(config::N_SV_CLASSES, 1), temperature, random));
+            logProbability += logOf(repeats[repeatClass]) + logOf(velocities[velocityClass]);
+            const double latest = slot.NextTimeMs - SLIDER_GAP_BEATS * beatMs;
+            const double pass = std::max(sigmoid(row[config::OUT_SDUR]) * config::SLIDER_BEATS_MAX, SLIDER_GAP_BEATS);
+
+            while(repeatClass > 0 && slot.TimeMs + (repeatClass + 1) * pass * beatMs > latest) --repeatClass;
+
+            const double end = std::min(SnapToGrid(slot.TimeMs + (repeatClass + 1) * pass * beatMs, sections, settings.MaxDivisor), latest);
+            return {repeatClass + 1, std::exp2(config::SV_LOG_MIN + velocityClass * config::SV_LOG_STEP), (end - slot.TimeMs) / beatMs / (repeatClass + 1)};
+        }
+
+        bool buildExtendedSlider(const float* row, const PlacementContext& context, const NoteSlot& slot, const std::vector<TempoSection>& sections, const PlacementSettings& settings, double temperature, std::mt19937& random, PlacedNote& note)
+        {
+            const double beatMs = SectionAt(sections, slot.TimeMs).BeatMs();
+            const SliderTiming timing = extendedTiming(row, slot, sections, beatMs, settings, temperature, random, note.LogProbability);
+
+            if(timing.PassBeats * timing.Repeats < SLIDER_GAP_BEATS - 1e-3) return false;
+
+            const double length = timing.PassBeats * settings.SliderMultiplier * PIXELS_PER_BEAT * timing.Velocity;
+            const double reference = headDirection(context, note.Object.X, note.Object.Y);
+            const std::vector<double> directions = softmax(row + config::OUT_SDIR, config::N_ANGLE_BINS);
+            const std::vector<double> shapes = softmax(row + config::OUT_PATH_SHAPE, static_cast<int>(settings.Prototypes.size()));
+            std::vector<char> valid(config::N_ANGLE_BINS, 1);
+
+            for(int attempt = 0; attempt < SLIDER_ATTEMPTS; ++attempt)
+            {
+                const int bin = sampleIndex(directions, valid, temperature, random);
+                const int shape = sampleIndex(shapes, std::vector<char>(shapes.size(), 1), temperature, random);
+
+                if(bin < 0 || shape < 0) return false;
+
+                valid[bin] = 0;
+                osu::HitObject slider = prototypeSlider(settings.Prototypes[shape], note.Object.X, note.Object.Y, reference + bin * ANGLE_BIN_WIDTH, length);
+
+                if(slider.ControlPoints.empty() || !pathInside(slider)) continue;
+
+                const std::vector<osu::PathPoint> path = osu::EvaluateSliderPath(slider);
+                slider.Slides = timing.Repeats;
+                slider.NewCombo = note.Object.NewCombo;
+                slider.TimeMs = note.Object.TimeMs;
+                note.LogProbability += logOf(directions[bin]) + logOf(shapes[shape]);
+                note.Object = slider;
+                note.Velocity = timing.Velocity;
+                note.ExitX = timing.Repeats % 2 == 1 ? path.back().X : note.Object.X;
+                note.ExitY = timing.Repeats % 2 == 1 ? path.back().Y : note.Object.Y;
+                return true;
+            }
+
+            return false;
+        }
+
         bool buildSlider(const float* row, const PlacementContext& context, const NoteSlot& slot, const std::vector<TempoSection>& sections, const PlacementSettings& settings, double temperature, std::mt19937& random, PlacedNote& note)
         {
+            if(settings.Extended && !settings.Prototypes.empty() && buildExtendedSlider(row, context, slot, sections, settings, temperature, random, note)) return true;
+
             const double beatMs = SectionAt(sections, slot.TimeMs).BeatMs();
             const double endMs = sliderEnd(row, slot, sections, beatMs, settings);
 
@@ -318,8 +411,14 @@ namespace osubilstm::infer
             const int tail = sampleAdditions(row, config::OUT_EDGE_ADD, temperature, random);
             object.HitSound = sampleAdditions(row, config::OUT_BODY_ADD, temperature, random);
             object.HitSample = std::format("{}:0:{}:{}:", normal, index, volume);
-            object.EdgeSounds = {additions, tail};
-            object.EdgeSets = {std::format("{}:{}", normal, addition), std::format("{}:{}", normal, tail ? addition : 0)};
+            object.EdgeSounds = {additions};
+            object.EdgeSets = {std::format("{}:{}", normal, addition)};
+
+            for(int edge = 0; edge < std::max(1, object.Slides); ++edge)
+            {
+                object.EdgeSounds.push_back(tail);
+                object.EdgeSets.push_back(std::format("{}:{}", normal, tail ? addition : 0));
+            }
         }
     }
 
