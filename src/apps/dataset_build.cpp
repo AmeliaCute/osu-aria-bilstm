@@ -8,10 +8,12 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <set>
 #include <string_view>
+#include <thread>
 
 namespace
 {
@@ -20,6 +22,7 @@ namespace
 
     constexpr std::string_view USAGE = "dataset_build --output <dir> [--sets N] [--shard-size N] [--workers N] [--gpu-engines N] [--statistics-sets N] [--max-per-mapper N] [--seed N] [--credentials file] [--keep-shards] [--no-tags] [--extra-tagged N]\n";
     constexpr const char* USER_AGENT = "osu-bilstm-dataset/1.0";
+    constexpr size_t TAG_REPORT_INTERVAL = 250;
 
     struct Options
     {
@@ -32,7 +35,7 @@ namespace
         int StatisticsSets = 256;
         bool KeepShards = false;
         bool Tags = true;
-        size_t ExtraTagged = 800;
+        size_t ExtraTagged = std::numeric_limits<size_t>::max();
     };
 
     bool parseArguments(int argc, char** argv, Options& options)
@@ -106,7 +109,7 @@ namespace
 
     void tagProgress(const std::string& status, size_t done, size_t total)
     {
-        std::cout << std::format("\r[tags] {} {}/{}      ", status, done, total) << std::flush;
+        if(done % TAG_REPORT_INTERVAL == 0 || done == total) std::cout << std::format("\n[tags] {} {}/{}", status, done, total) << std::flush;
     }
 
     std::map<uint32_t, int> loadOrSearchTagged(const Options& options, fetch::ApiSession& session)
@@ -259,20 +262,36 @@ int main(int argc, char** argv)
         fs::create_directories(options.Output);
         const std::vector<fetch::CatalogSet> catalog = loadOrFetchCatalog(options);
         std::vector<fetch::CatalogSet> selection = loadOrSelect(options, catalog);
-        std::map<uint32_t, std::vector<pack::TagVote>> tags;
+        pack::TagVoteTable tags;
+        std::map<uint32_t, int> tagged;
+        std::exception_ptr tagFailure;
+        std::jthread tagFetcher;
 
         if(options.Tags)
         {
             fetch::ApiSession session(fetch::LoadCredentials(options.Credentials), USER_AGENT);
-            const std::map<uint32_t, int> tagged = loadOrSearchTagged(options, session);
+            tagged = loadOrSearchTagged(options, session);
             selection = withTaggedExtras(options, catalog, selection, tagged);
-            tags = fetchTags(options, session, selection, tagged);
+            tagFetcher = std::jthread([&] {
+                try
+                {
+                    fetch::ApiSession worker(fetch::LoadCredentials(options.Credentials), USER_AGENT);
+                    tags = fetchTags(options, worker, selection, tagged);
+                }
+                catch(...)
+                {
+                    tagFailure = std::current_exception();
+                } });
         }
 
         pack::MfccEnginePool pool(options.GpuEngines);
         const pack::MfccStatistics statistics = loadOrEstimateStatistics(options, selection, pool);
-        const std::vector<fs::path> shards = buildShards(options, selection, tags, statistics, pool);
-        const pack::PackSummary summary = pack::MergePacks(shards, options.Output / "pack", progressLine);
+        const std::vector<fs::path> shards = buildShards(options, selection, {}, statistics, pool);
+
+        if(tagFetcher.joinable()) tagFetcher.join();
+        if(tagFailure) std::rethrow_exception(tagFailure);
+
+        const pack::PackSummary summary = pack::MergePacks(shards, options.Output / "pack", progressLine, tags);
         std::cout << std::format("\n[pack] {} sets, {} diffs, {} frames, {:.2f} GB at {}\n", summary.Index.SetCount, summary.Index.DiffCount, summary.Index.TotalFrames, summary.PackBytes / 1e9, (options.Output / "pack").string());
 
         if(!options.KeepShards) fs::remove_all(options.Output / "shards");

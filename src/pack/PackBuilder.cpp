@@ -125,7 +125,7 @@ namespace osubilstm::pack
             }
         }
 
-        EncodedSet readBack(const PackReader& pack, const SetRecord& record)
+        EncodedSet readBack(const PackReader& pack, const SetRecord& record, const TagVoteTable& tags)
         {
             EncodedSet set;
             set.Name = pack.String(record.Name);
@@ -157,6 +157,10 @@ namespace osubilstm::pack
                 diff.Timing.assign(timing.begin(), timing.end());
 
                 if(!pack.Infos().empty()) diff.Info = pack.Infos()[d];
+
+                const auto votes = tags.find(source.BeatmapId);
+
+                if(votes != tags.end()) ApplyTagVotes(diff.Info, votes->second);
 
                 if(!pack.Paths().empty())
                 {
@@ -301,7 +305,7 @@ namespace osubilstm::pack
         return BuildFromSources(sources, options.Output, statistics, workers, pool, progress);
     }
 
-    PackSummary MergePacks(const std::vector<std::filesystem::path>& shards, const std::filesystem::path& output, const ProgressCallback& progress)
+    PackSummary MergePacks(const std::vector<std::filesystem::path>& shards, const std::filesystem::path& output, const ProgressCallback& progress, const TagVoteTable& tags)
     {
         if(shards.empty()) throw std::invalid_argument("no shard to merge");
 
@@ -315,7 +319,7 @@ namespace osubilstm::pack
 
             if(!writer) writer.emplace(output, shard.Statistics());
 
-            for(const SetRecord& record : shard.Sets()) writer->Append(readBack(shard, record));
+            for(const SetRecord& record : shard.Sets()) writer->Append(readBack(shard, record, tags));
 
             addTally(shard.Index(), tally);
             dropped += shard.Index().DroppedDiffs;

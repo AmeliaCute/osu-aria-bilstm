@@ -53,5 +53,7 @@ namespace osubilstm::pack
     MfccStatistics EstimateStatistics(const std::vector<SetSource>& sample, int workers, MfccEnginePool& pool, const ProgressCallback& progress);
     BuildReport BuildFromSources(const std::vector<SetSource>& sources, const std::filesystem::path& output, const MfccStatistics& statistics, int workers, MfccEnginePool& pool, const ProgressCallback& progress);
     BuildReport BuildPack(const BuildOptions& options, const ProgressCallback& progress);
-    PackSummary MergePacks(const std::vector<std::filesystem::path>& shards, const std::filesystem::path& output, const ProgressCallback& progress);
+    using TagVoteTable = std::map<uint32_t, std::vector<TagVote>>;
+
+    PackSummary MergePacks(const std::vector<std::filesystem::path>& shards, const std::filesystem::path& output, const ProgressCallback& progress, const TagVoteTable& tags = {});
 }
