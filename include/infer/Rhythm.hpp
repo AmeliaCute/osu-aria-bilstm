@@ -5,11 +5,20 @@
 
 namespace osubilstm::infer
 {
+    struct DensityRegion
+    {
+        int FirstFrame = 0;
+        int EndFrame = 0;
+        double Density = 1.6;
+        int TargetCount = -1;
+    };
+
     struct RhythmSettings
     {
         double Density = 1.6;
         double MinimumGapBeats = 0.25;
         int MaxDivisor = 8;
+        std::vector<DensityRegion> Regions;
     };
 
     struct RhythmResult

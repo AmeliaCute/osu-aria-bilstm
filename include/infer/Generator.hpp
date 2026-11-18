@@ -3,9 +3,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <infer/Plan.hpp>
 #include <infer/Tempo.hpp>
 #include <map>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -29,17 +31,23 @@ namespace osubilstm::infer
         std::optional<double> StreamShare;
         std::optional<double> SpacingPx;
         std::map<std::string, double> Descriptors;
-        std::vector<std::string> Tags;
+        WeightMap Tags;
+        std::vector<Segment> Segments;
+        std::optional<std::filesystem::path> EditPath;
+        std::vector<TimeRange> Regenerate;
+        std::optional<double> ContinueFromMs;
+        int ContinueBars = 4;
+        bool KeepRhythm = false;
         std::optional<double> Bpm;
         std::optional<double> OffsetMs;
         double Creativity = 0.5;
         int ReviewRounds = 2;
         int Candidates = 4;
         int Batch = 32;
-        uint32_t Seed = 1;
+        uint32_t Seed = static_cast<uint32_t>(std::random_device{}());
         std::string Title;
-        std::string Artist = "Unknown";
-        std::string Creator = "osu-bilstm";
+        std::string Artist;
+        std::string Creator;
         std::string Version;
         bool WriteOsz = true;
     };

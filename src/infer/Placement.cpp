@@ -27,6 +27,7 @@ namespace osubilstm::infer
         constexpr double FIRST_NOTE_MARGIN_Y = 96.0;
         constexpr double LOG_FLOOR = 1e-9;
         constexpr double HITSOUND_TEMPERATURE = 0.05;
+        constexpr double GRID_EPSILON_BEATS = 1e-6;
 
         std::vector<double> softmax(const float* logits, int count)
         {
@@ -136,7 +137,7 @@ namespace osubilstm::infer
         int chooseType(const float* row, const NoteSlot& slot, double beatMs, double temperature, std::mt19937& random, double& logProbability)
         {
             const std::vector<double> probabilities = softmax(row + config::OUT_TYPE, 3);
-            const double gapBeats = (slot.NextTimeMs - slot.TimeMs) / beatMs;
+            const double gapBeats = (slot.NextTimeMs - slot.TimeMs) / beatMs + GRID_EPSILON_BEATS;
             const std::vector<char> valid{1, static_cast<char>(gapBeats >= MIN_SLIDER_ROOM_BEATS), static_cast<char>(gapBeats >= MIN_SPINNER_GAP_BEATS)};
             const int type = std::max(0, sampleIndex(probabilities, valid, temperature, random));
             logProbability += logOf(probabilities[type]);

@@ -60,6 +60,7 @@ namespace osubilstm::infer
 
         std::vector<FrameOutputs> RunWindows(const pack::EncodedDiff& diff, const PassMode& mode, std::span<const WindowRequest> windows);
         FrameOutputs RunSong(const pack::EncodedDiff& diff, const PassMode& mode, float keepGeometry);
+        void RunRange(const pack::EncodedDiff& diff, const PassMode& mode, float keepGeometry, int firstFrame, int endFrame, FrameOutputs& song);
 
         int Rows() const { return shape.OutputRows; }
 

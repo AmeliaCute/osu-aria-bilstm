@@ -163,15 +163,27 @@ namespace osubilstm::infer
 
     FrameOutputs Predictor::RunSong(const pack::EncodedDiff& diff, const PassMode& mode, float keepGeometry)
     {
-        const std::vector<uint32_t> starts = songStarts(frames);
+        FrameOutputs song(frames, shape.OutputRows);
+        RunRange(diff, mode, keepGeometry, 0, frames, song);
+        return song;
+    }
+
+    void Predictor::RunRange(const pack::EncodedDiff& diff, const PassMode& mode, float keepGeometry, int firstFrame, int endFrame, FrameOutputs& song)
+    {
+        firstFrame = std::clamp(firstFrame, 0, frames);
+        endFrame = std::clamp(endFrame, firstFrame, frames);
+
+        if(firstFrame == endFrame) return;
+
+        std::vector<uint32_t> starts = songStarts(frames);
+        std::erase_if(starts, [&](uint32_t start) { return static_cast<int>(start) >= endFrame || static_cast<int>(start) + config::WINDOW_SIZE <= firstFrame; });
         std::vector<WindowRequest> requests;
 
         for(uint32_t start : starts) requests.push_back({start, keepGeometry, 0, 0});
 
         const std::vector<FrameOutputs> windows = RunWindows(diff, mode, requests);
-        FrameOutputs song(frames, shape.OutputRows);
 
-        for(int t = 0; t < frames; ++t)
+        for(int t = firstFrame; t < endFrame; ++t)
         {
             size_t best = 0;
             int bestDistance = 1 << 30;
@@ -192,7 +204,5 @@ namespace osubilstm::infer
 
             std::copy_n(windows[best].Row(t - static_cast<int>(starts[best])), shape.OutputRows, song.Row(t));
         }
-
-        return song;
     }
 }

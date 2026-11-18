@@ -1,5 +1,6 @@
 #include <osu/BeatmapWriter.hpp>
 #include <osu/OszWriter.hpp>
+#include <osu/SliderPath.hpp>
 #include <pack/MapDescriptors.hpp>
 #include <pack/NoteEncoder.hpp>
 #include <pack/PackReader.hpp>
@@ -16,6 +17,8 @@
 #include <infer/Rhythm.hpp>
 #include <infer/Song.hpp>
 #include <random>
+#include <sstream>
+#include <stdexcept>
 
 namespace osubilstm::infer
 {
@@ -36,6 +39,15 @@ namespace osubilstm::infer
         constexpr double ENERGY_TEMPERATURE = 0.15;
         constexpr double TIMING_VOLUME = 70;
         constexpr double PREVIEW_FRACTION = 0.4;
+        constexpr double NEUTRAL_INTENSITY = 0.5;
+        constexpr double INTENSITY_OCTAVES = 1.6;
+        constexpr double INTENSITY_ENERGY_Z = 3.0;
+        constexpr double KIAI_ON_INTENSITY = 0.85;
+        constexpr double KIAI_OFF_INTENSITY = 0.2;
+        constexpr double BASE_TEMPERATURE = 0.6;
+        constexpr double CREATIVITY_TEMPERATURE = 0.8;
+        constexpr const char* DEFAULT_ARTIST = "Unknown";
+        constexpr const char* DEFAULT_CREATOR = "osu-bilstm";
 
         enum class Content
         {
@@ -52,31 +64,227 @@ namespace osubilstm::infer
             WindowRequest Request;
         };
 
+        struct Variant
+        {
+            pack::DiffInfo Info{};
+            double Density = 1.6;
+            std::array<float, config::N_STYLE> Style{};
+            double Stars = 5.0;
+            double Creativity = 0.5;
+        };
+
+        struct VariantRun
+        {
+            size_t VariantIndex;
+            int FirstFrame;
+            int EndFrame;
+        };
+
+        int descriptorIndex(const std::string& name)
+        {
+            for(int k = 0; k < config::N_DESCRIPTORS; ++k)
+            {
+                if(name == pack::DescriptorName(k)) return k;
+            }
+
+            return -1;
+        }
+
+        double intensityFactor(double intensity)
+        {
+            return std::exp2((intensity - NEUTRAL_INTENSITY) * INTENSITY_OCTAVES);
+        }
+
+        double temperatureFor(double creativity)
+        {
+            return BASE_TEMPERATURE + CREATIVITY_TEMPERATURE * creativity;
+        }
+
+        Song withIntensity(Song song, const std::vector<Segment>& segments)
+        {
+            for(const Segment& segment : segments)
+            {
+                if(!segment.Intensity || song.Music.empty()) continue;
+
+                const int shift = static_cast<int>(std::lround((*segment.Intensity - NEUTRAL_INTENSITY) * INTENSITY_ENERGY_Z * pack::RELATIVE_ENERGY_SCALE));
+                const int first = std::clamp(pack::MsToFrame(segment.Range.StartMs), 0, song.Frames);
+                const int end = std::clamp(pack::MsToFrame(segment.Range.EndMs), first, song.Frames);
+
+                for(int t = first; t < end; ++t) song.Music[t].RelativeEnergy = static_cast<int8_t>(std::clamp(song.Music[t].RelativeEnergy + shift, -127, 127));
+            }
+
+            return song;
+        }
+
+        std::string readText(const std::filesystem::path& path)
+        {
+            std::ifstream file(path, std::ios::binary);
+
+            if(!file) throw std::runtime_error(std::format("cannot open {}", path.string()));
+
+            std::ostringstream text;
+            text << file.rdbuf();
+            return text.str();
+        }
+
+        std::string metadataValue(std::string_view text, std::string_view key)
+        {
+            size_t start = 0;
+
+            while(start < text.size())
+            {
+                const size_t end = std::min(text.find('\n', start), text.size());
+                std::string_view line = text.substr(start, end - start);
+                start = end + 1;
+
+                if(!line.starts_with(key) || line.size() <= key.size() || line[key.size()] != ':') continue;
+
+                line.remove_prefix(key.size() + 1);
+
+                while(!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.remove_suffix(1);
+                while(!line.empty() && line.front() == ' ') line.remove_prefix(1);
+
+                return std::string(line);
+            }
+
+            return {};
+        }
+
+        std::vector<KiaiRange> withKiai(const std::vector<KiaiRange>& ranges, const TimeRange& range, bool enabled)
+        {
+            std::vector<KiaiRange> result;
+
+            for(const KiaiRange& kiai : ranges)
+            {
+                if(kiai.EndMs <= range.StartMs || kiai.StartMs >= range.EndMs)
+                {
+                    result.push_back(kiai);
+                    continue;
+                }
+
+                if(kiai.StartMs < range.StartMs) result.push_back({kiai.StartMs, range.StartMs});
+                if(kiai.EndMs > range.EndMs) result.push_back({range.EndMs, kiai.EndMs});
+            }
+
+            if(enabled) result.push_back({range.StartMs, range.EndMs});
+
+            std::ranges::sort(result, {}, &KiaiRange::StartMs);
+            std::vector<KiaiRange> merged;
+
+            for(const KiaiRange& kiai : result)
+            {
+                if(!merged.empty() && kiai.StartMs <= merged.back().EndMs) merged.back().EndMs = std::max(merged.back().EndMs, kiai.EndMs);
+                else merged.push_back(kiai);
+            }
+
+            return merged;
+        }
+
+        std::vector<TimeRange> mergedRanges(std::vector<TimeRange> ranges)
+        {
+            std::ranges::sort(ranges, {}, &TimeRange::StartMs);
+            std::vector<TimeRange> merged;
+
+            for(const TimeRange& range : ranges)
+            {
+                if(!merged.empty() && range.StartMs <= merged.back().EndMs) merged.back().EndMs = std::max(merged.back().EndMs, range.EndMs);
+                else merged.push_back(range);
+            }
+
+            return merged;
+        }
+
         class Session
         {
             public:
             Session(const GenerateOptions& generateOptions, const ProgressLog& progress)
-                : options(generateOptions), log(progress), pack(generateOptions.PackDirectory), prior(PriorForStars(pack, generateOptions.Stars)), song(LoadSong(generateOptions.AudioPath, pack.Statistics())), predictor(generateOptions.CheckpointPath, song, generateOptions.Batch), random(generateOptions.Seed)
+                : options(generateOptions), log(progress), pack(generateOptions.PackDirectory), prior(PriorForStars(pack, generateOptions.Stars)), song(withIntensity(LoadSong(generateOptions.AudioPath, pack.Statistics()), generateOptions.Segments)), predictor(generateOptions.CheckpointPath, song, generateOptions.Batch), random(generateOptions.Seed)
             {
-                density = options.Density.value_or(prior.Density);
-                prior.Style[config::STYLE_SLIDERS] = static_cast<float>(options.SliderShare.value_or(prior.Style[config::STYLE_SLIDERS]));
-                prior.Style[config::STYLE_TRIPLETS] = static_cast<float>(options.TripletShare.value_or(prior.Style[config::STYLE_TRIPLETS]));
-                prior.Style[config::STYLE_STREAMS] = static_cast<float>(options.StreamShare.value_or(prior.Style[config::STYLE_STREAMS]));
-                prior.Style[config::STYLE_SPACING] = static_cast<float>(options.SpacingPx ? *options.SpacingPx / config::STYLE_SPACING_PX : prior.Style[config::STYLE_SPACING]);
+                if(predictor.PredictsDescriptors() && pack.Header().Version < pack::FORMAT_VERSION) throw std::runtime_error(std::format("{} is pack format v{} without slider path prototypes; this checkpoint needs a v{} pack (--pack)", options.PackDirectory.string(), pack.Header().Version, pack::FORMAT_VERSION));
+
                 log(std::format("[song] {} : {:.1f} s, {} frames; prior from {} difficulties near {:.2f} stars", song.AudioPath.filename().string(), song.DurationMs() / 1000.0, song.Frames, prior.Samples, options.Stars));
-                initialiseInfo();
-                logStyle("star prior");
+                variants.push_back(initialVariant());
+
+                if(options.EditPath) loadEdit();
+
+                initialiseInfo(variants.front());
+                logStyle(variants.front(), options.EditPath ? "edited map" : "star prior");
+                buildRuns();
             }
 
-            void logStyle(const char* source) const
+            GenerateReport Run()
             {
-                log(std::format("[style] {}: density {:.2f} notes/beat, sliders {:.0f} %, triplets {:.0f} %, streams {:.0f} %, spacing {:.0f} px", source, density, 100.0 * prior.Style[config::STYLE_SLIDERS], 100.0 * prior.Style[config::STYLE_TRIPLETS], 100.0 * prior.Style[config::STYLE_STREAMS], prior.Style[config::STYLE_SPACING] * config::STYLE_SPACING_PX));
+                const bool timingFromMap = editMap && std::ranges::any_of(editMap->TimingPoints, [](const osu::TimingPoint& point) { return point.Uninherited && point.BeatLength > 0.0; });
+                std::optional<FrameOutputs> timing;
+
+                if(timingFromMap) loadEditTiming();
+                else timing = detectTiming();
+
+                if(timing && !editMap) predictStyle(*timing);
+
+                buildSegments(timing && !editMap ? &*timing : nullptr);
+                timing.reset();
+                applySegmentKiai();
+
+                if(editMap) regenerateEdits();
+                else
+                {
+                    pickRhythm();
+                    placeAll();
+                }
+
+                for(int round = 0; round < options.ReviewRounds; ++round) review(round);
+
+                write();
+                return report;
+            }
+
+            private:
+            const GenerateOptions& options;
+            const ProgressLog& log;
+            pack::PackReader pack;
+            DifficultyPrior prior;
+            Song song;
+            Predictor predictor;
+            std::mt19937 random;
+            std::vector<Variant> variants;
+            std::vector<uint32_t> frameVariant;
+            std::vector<VariantRun> runs;
+            std::optional<osu::Beatmap> editMap;
+            std::string editTitle;
+            std::string editArtist;
+            std::string editVersion;
+            std::vector<TimeRange> editRanges;
+            std::vector<TempoSection> sections;
+            std::vector<KiaiRange> kiai;
+            std::vector<double> times;
+            std::vector<PlacedNote> notes;
+            GenerateReport report;
+
+            Variant initialVariant() const
+            {
+                Variant variant;
+                variant.Density = options.Density.value_or(prior.Density);
+                variant.Style = prior.Style;
+                variant.Style[config::STYLE_SLIDERS] = static_cast<float>(options.SliderShare.value_or(prior.Style[config::STYLE_SLIDERS]));
+                variant.Style[config::STYLE_TRIPLETS] = static_cast<float>(options.TripletShare.value_or(prior.Style[config::STYLE_TRIPLETS]));
+                variant.Style[config::STYLE_STREAMS] = static_cast<float>(options.StreamShare.value_or(prior.Style[config::STYLE_STREAMS]));
+                variant.Style[config::STYLE_SPACING] = static_cast<float>(options.SpacingPx ? *options.SpacingPx / config::STYLE_SPACING_PX : prior.Style[config::STYLE_SPACING]);
+                variant.Stars = options.Stars;
+                variant.Creativity = options.Creativity;
+                return variant;
+            }
+
+            void logStyle(const Variant& variant, const std::string& source) const
+            {
+                log(std::format("[style] {}: density {:.2f} notes/beat, sliders {:.0f} %, triplets {:.0f} %, streams {:.0f} %, spacing {:.0f} px", source, variant.Density, 100.0 * variant.Style[config::STYLE_SLIDERS], 100.0 * variant.Style[config::STYLE_TRIPLETS], 100.0 * variant.Style[config::STYLE_STREAMS], variant.Style[config::STYLE_SPACING] * config::STYLE_SPACING_PX));
 
                 if(!predictor.PredictsDescriptors()) return;
 
                 std::string line;
 
-                for(int k = config::N_LEGACY_KNOBS; k < config::N_DESCRIPTORS; ++k) line += std::format("{}{} {:.2f}", line.empty() ? "" : ", ", pack::DescriptorName(k), info.Descriptors[k] / 255.0);
+                for(int k = config::N_LEGACY_KNOBS; k < config::N_DESCRIPTORS; ++k) line += std::format("{}{} {:.2f}", line.empty() ? "" : ", ", pack::DescriptorName(k), variant.Info.Descriptors[k] / 255.0);
+                for(int t = 0; t < config::N_TAGS && variant.Info.TagsKnown; ++t) line += variant.Info.Tags[t] ? std::format(", tag {} {:.0f} %", pack::TagName(t), variant.Info.Tags[t] / 2.55) : "";
 
                 log("[style] " + line);
             }
@@ -86,11 +294,11 @@ namespace osubilstm::infer
                 return knob < config::N_KNOBS ? config::OUT_KNOBS + knob * config::N_KNOB_BINS : config::OUT_DESCRIPTORS + (knob - config::N_KNOBS) * config::N_KNOB_BINS;
             }
 
-            double chooseKnob(const FrameOutputs& outputs, int knob)
+            double chooseKnob(const FrameOutputs& outputs, int knob, int firstFrame, int endFrame)
             {
                 std::array<double, config::N_KNOB_BINS> distribution{};
 
-                for(int t = 0; t < outputs.Frames(); ++t)
+                for(int t = firstFrame; t < endFrame; ++t)
                 {
                     const float* logits = outputs.Row(t) + knobRow(knob);
                     const float largest = *std::max_element(logits, logits + config::N_KNOB_BINS);
@@ -103,11 +311,12 @@ namespace osubilstm::infer
                 const double spread = KNOB_QUANTILE_SPREAD * options.Creativity;
                 const double quantile = std::uniform_real_distribution<double>(0.5 - spread, 0.5 + spread)(random);
                 const double width = 1.0 / (config::N_KNOB_BINS - 1);
+                const double frames = std::max(1, endFrame - firstFrame);
                 double below = 0.0;
 
                 for(int k = 0; k < config::N_KNOB_BINS; ++k)
                 {
-                    const double mass = distribution[k] / outputs.Frames();
+                    const double mass = distribution[k] / frames;
 
                     if(below + mass < quantile || mass <= 0.0)
                     {
@@ -136,39 +345,35 @@ namespace osubilstm::infer
                 return mask;
             }
 
-            void setDescriptor(int knob, double value)
+            static void setDescriptor(Variant& variant, int knob, double value)
             {
-                info.Descriptors[knob] = static_cast<uint8_t>(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
+                variant.Info.Descriptors[knob] = static_cast<uint8_t>(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
 
-                if(knob == 0) density = value * config::DENSITY_MAX;
-                if(knob > 0 && knob < config::N_LEGACY_KNOBS) prior.Style[knob - 1] = static_cast<float>(value);
+                if(knob == 0) variant.Density = std::clamp(value, 0.0, 1.0) * config::DENSITY_MAX;
+                if(knob > 0 && knob < config::N_LEGACY_KNOBS) variant.Style[knob - 1] = static_cast<float>(std::clamp(value, 0.0, 1.0));
             }
 
-            void initialiseInfo()
+            static void applyTags(Variant& variant, const WeightMap& tags)
             {
-                setDescriptor(0, density / config::DENSITY_MAX);
-
-                for(int k = 0; k < config::N_STYLE; ++k) setDescriptor(1 + k, prior.Style[k]);
-
-                for(const auto& [name, value] : options.Descriptors)
-                {
-                    for(int k = 0; k < config::N_DESCRIPTORS; ++k)
-                    {
-                        if(name == pack::DescriptorName(k)) setDescriptor(k, value);
-                    }
-                }
-
-                std::vector<pack::TagVote> votes;
-
-                for(const std::string& tag : options.Tags)
+                for(const auto& [name, value] : tags)
                 {
                     for(int t = 0; t < config::N_TAGS; ++t)
                     {
-                        if(tag == pack::TagName(t)) votes.push_back({config::TAG_IDS[t], 1});
+                        if(name == pack::TagName(t)) variant.Info.Tags[t] = static_cast<uint8_t>(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
                     }
                 }
 
-                pack::ApplyTagVotes(info, votes);
+                variant.Info.TagsKnown = std::ranges::any_of(variant.Info.Tags, [](uint8_t tag) { return tag > 0; }) ? 1 : 0;
+            }
+
+            void initialiseInfo(Variant& variant) const
+            {
+                setDescriptor(variant, 0, variant.Density / config::DENSITY_MAX);
+
+                for(int k = 0; k < config::N_STYLE; ++k) setDescriptor(variant, 1 + k, variant.Style[k]);
+                for(const auto& [name, value] : options.Descriptors) setDescriptor(variant, descriptorIndex(name), value);
+
+                applyTags(variant, options.Tags);
             }
 
             void predictStyle(const FrameOutputs& outputs)
@@ -179,40 +384,109 @@ namespace osubilstm::infer
 
                 for(int k = 0; k < count; ++k)
                 {
-                    if(!userDescriptor(k)) setDescriptor(k, chooseKnob(outputs, k));
+                    if(!userDescriptor(k)) setDescriptor(variants.front(), k, chooseKnob(outputs, k, 0, outputs.Frames()));
                 }
 
                 report.StyleFromMusic = true;
-                logStyle("read from the music");
+                logStyle(variants.front(), "read from the music");
             }
 
-            GenerateReport Run()
+            int frameOf(double timeMs) const
             {
-                detectTiming();
-                pickRhythm();
-                placeAll();
-
-                for(int round = 0; round < options.ReviewRounds; ++round) review(round);
-
-                write();
-                return report;
+                return std::clamp(pack::MsToFrame(timeMs), 0, song.Frames - 1);
             }
 
-            private:
-            const GenerateOptions& options;
-            const ProgressLog& log;
-            pack::PackReader pack;
-            DifficultyPrior prior;
-            Song song;
-            Predictor predictor;
-            std::mt19937 random;
-            double density = 1.6;
-            pack::DiffInfo info{};
-            std::vector<TempoSection> sections;
-            std::vector<KiaiRange> kiai;
-            std::vector<double> times;
-            std::vector<PlacedNote> notes;
-            GenerateReport report;
+            int frameEnd(double timeMs) const
+            {
+                return std::clamp(pack::MsToFrame(timeMs), 0, song.Frames);
+            }
+
+            void buildRuns()
+            {
+                frameVariant.assign(static_cast<size_t>(song.Frames), 0u);
+
+                for(size_t s = 0; s < options.Segments.size(); ++s)
+                {
+                    const TimeRange& range = options.Segments[s].Range;
+                    std::fill(frameVariant.begin() + frameEnd(range.StartMs), frameVariant.begin() + std::max(frameEnd(range.StartMs), frameEnd(range.EndMs)), static_cast<uint32_t>(s + 1));
+                }
+
+                for(int t = 0; t < song.Frames;)
+                {
+                    int end = t;
+
+                    while(end < song.Frames && frameVariant[end] == frameVariant[t]) ++end;
+
+                    if(frameVariant[t] != 0u) runs.push_back({frameVariant[t], t, end});
+
+                    t = end;
+                }
+            }
+
+            size_t variantAt(double timeMs) const
+            {
+                return frameVariant.empty() ? 0 : frameVariant[frameOf(timeMs)];
+            }
+
+            void buildSegments(const FrameOutputs* outputs)
+            {
+                const int count = !outputs || !predictor.PredictsKnobs() ? 0 : (predictor.PredictsDescriptors() ? config::N_DESCRIPTORS : config::N_KNOBS);
+
+                for(const Segment& segment : options.Segments)
+                {
+                    Variant variant = variants.front();
+                    variant.Stars = segment.Stars.value_or(variant.Stars);
+                    variant.Creativity = segment.Creativity.value_or(variant.Creativity);
+                    auto fixed = [&](int knob) {
+                        return userDescriptor(knob) || segment.Descriptors.contains(pack::DescriptorName(knob)) || (knob == pack::DESC_DENSITY && segment.Density);
+                    };
+
+                    for(int k = 0; k < count; ++k)
+                    {
+                        if(!fixed(k)) setDescriptor(variant, k, chooseKnob(*outputs, k, frameOf(segment.Range.StartMs), std::max(frameOf(segment.Range.StartMs) + 1, frameEnd(segment.Range.EndMs))));
+                    }
+
+                    if(segment.Intensity) applyIntensity(variant, segment, *segment.Intensity);
+
+                    for(const auto& [name, value] : segment.Descriptors) setDescriptor(variant, descriptorIndex(name), value);
+
+                    if(segment.Density) setDescriptor(variant, pack::DESC_DENSITY, *segment.Density / config::DENSITY_MAX);
+
+                    applyTags(variant, segment.Tags);
+                    variants.push_back(variant);
+                    log("[segment] " + DescribeSegment(segment));
+                    logStyle(variant, std::format("segment {}", variants.size() - 1));
+                }
+            }
+
+            static void applyIntensity(Variant& variant, const Segment& segment, double intensity)
+            {
+                const double factor = intensityFactor(intensity);
+                const int scaled[] = {pack::DESC_DENSITY, pack::DESC_SPACING, pack::DESC_JUMPS};
+
+                for(int knob : scaled)
+                {
+                    if(segment.Descriptors.contains(pack::DescriptorName(knob)) || (knob == pack::DESC_DENSITY && segment.Density)) continue;
+
+                    setDescriptor(variant, knob, pack::DescriptorValue(variant.Info, knob) * factor);
+                }
+            }
+
+            void applySegmentKiai()
+            {
+                for(const Segment& segment : options.Segments)
+                {
+                    std::optional<bool> enabled = segment.Kiai;
+
+                    if(!enabled && segment.Intensity && *segment.Intensity >= KIAI_ON_INTENSITY) enabled = true;
+                    if(!enabled && segment.Intensity && *segment.Intensity <= KIAI_OFF_INTENSITY) enabled = false;
+                    if(!enabled) continue;
+
+                    kiai = withKiai(kiai, segment.Range, *enabled);
+                }
+
+                report.KiaiRanges = static_cast<int>(kiai.size());
+            }
 
             bool kiaiAt(double timeMs) const
             {
@@ -267,12 +541,26 @@ namespace osubilstm::infer
                 return points;
             }
 
+            std::string versionName() const
+            {
+                if(!options.Version.empty()) return options.Version;
+
+                return editVersion.empty() ? std::format("AI {:.1f}★", options.Stars) : editVersion;
+            }
+
+            std::string creatorName() const
+            {
+                if(!options.Creator.empty()) return options.Creator;
+
+                return editMap && !editMap->Creator.empty() ? editMap->Creator : DEFAULT_CREATOR;
+            }
+
             osu::Beatmap beatmap(Content content) const
             {
                 osu::Beatmap map;
                 map.AudioFilename = song.AudioPath.filename().string();
-                map.Creator = options.Creator;
-                map.Version = options.Version.empty() ? std::format("AI {:.1f}★", options.Stars) : options.Version;
+                map.Creator = creatorName();
+                map.Version = versionName();
                 map.CircleSize = options.CircleSize.value_or(prior.CircleSize);
                 map.ApproachRate = options.ApproachRate.value_or(prior.ApproachRate);
                 map.OverallDifficulty = options.OverallDifficulty.value_or(prior.OverallDifficulty);
@@ -304,25 +592,29 @@ namespace osubilstm::infer
                 return map;
             }
 
-            pack::EncodedDiff encode(Content content) const
+            pack::EncodedDiff encode(Content content, size_t variantIndex) const
             {
+                const Variant& variant = variants[variantIndex];
                 pack::EncodedDiff diff = pack::EncodeDiff(beatmap(content), song.Frames);
-                diff.Record.Density = static_cast<float>(density);
-                diff.Record.StarRating = static_cast<float>(options.Stars);
-                std::ranges::copy(prior.Style, diff.Record.Style);
-                diff.Info = info;
+                diff.Record.Density = static_cast<float>(variant.Density);
+                diff.Record.StarRating = static_cast<float>(variant.Stars);
+                std::ranges::copy(variant.Style, diff.Record.Style);
+                diff.Info = variant.Info;
                 return diff;
             }
 
-            int frameOf(double timeMs) const
+            FrameOutputs passOutputs(Content content, const PassMode& mode)
             {
-                return std::clamp(pack::MsToFrame(timeMs), 0, song.Frames - 1);
+                FrameOutputs outputs = predictor.RunSong(encode(content, 0), mode, 0.0f);
+
+                for(const VariantRun& run : runs) predictor.RunRange(encode(content, run.VariantIndex), mode, 0.0f, run.FirstFrame, run.EndFrame, outputs);
+
+                return outputs;
             }
 
-            void detectTiming()
+            FrameOutputs detectTiming()
             {
-                const FrameOutputs outputs = predictor.RunSong(encode(Content::Empty), {true, false, !predictor.PredictsDescriptors(), predictor.PredictsDescriptors() ? hiddenDescriptors() : 0u}, 0.0f);
-                predictStyle(outputs);
+                FrameOutputs outputs = predictor.RunSong(encode(Content::Empty, 0), {true, false, !predictor.PredictsDescriptors(), predictor.PredictsDescriptors() ? hiddenDescriptors() : 0u}, 0.0f);
 
                 if(options.Bpm && options.OffsetMs) sections = {{0.0, *options.Bpm, *options.OffsetMs, 4}};
                 else if(options.Bpm) sections = FitTempo(outputs, *options.Bpm);
@@ -330,20 +622,29 @@ namespace osubilstm::infer
 
                 kiai = DetectKiai(outputs, sections);
                 report.Sections = sections;
-                report.KiaiRanges = static_cast<int>(kiai.size());
 
                 for(const TempoSection& section : sections) log(std::format("[timing] from {:.0f} ms: {:.2f} BPM, offset {:.0f} ms, {}/4 (tempo head {:.1f} BPM, beat fit {:.3f})", section.StartMs, section.Bpm, section.OffsetMs, section.Meter, section.HeadBpm, section.BeatScore));
 
                 log(std::format("[timing] {} kiai section(s)", kiai.size()));
+                return outputs;
+            }
+
+            RhythmSettings rhythmSettings() const
+            {
+                RhythmSettings settings;
+                settings.Density = variants.front().Density;
+                settings.MinimumGapBeats = options.Stars < 2.0 ? 0.5 : (options.Stars >= 5.5 ? 1.0 / 6.0 : 0.25);
+                settings.MaxDivisor = options.Stars < 3.0 ? 4 : 8;
+                return settings;
             }
 
             void pickRhythm()
             {
-                const FrameOutputs outputs = predictor.RunSong(encode(Content::Timing), {false, false, false, 0u}, 0.0f);
-                RhythmSettings settings;
-                settings.Density = density;
-                settings.MinimumGapBeats = options.Stars < 2.0 ? 0.5 : (options.Stars >= 5.5 ? 1.0 / 6.0 : 0.25);
-                settings.MaxDivisor = options.Stars < 3.0 ? 4 : 8;
+                const FrameOutputs outputs = passOutputs(Content::Timing, {false, false, false, 0u});
+                RhythmSettings settings = rhythmSettings();
+
+                for(const VariantRun& run : runs) settings.Regions.push_back({run.FirstFrame, run.EndFrame, variants[run.VariantIndex].Density, -1});
+
                 const RhythmResult rhythm = PickNoteTimes(outputs, sections, settings);
                 times = rhythm.TimesMs;
                 repeatRhythm(outputs);
@@ -361,6 +662,11 @@ namespace osubilstm::infer
                 return candidates.empty() ? 0.0 : sum / static_cast<double>(candidates.size());
             }
 
+            bool sameVariant(double startMs, double endMs, double lagMs) const
+            {
+                return variantAt(startMs) == variantAt(startMs - lagMs) && variantAt(endMs - 1.0) == variantAt(endMs - 1.0 - lagMs);
+            }
+
             void repeatRhythm(const FrameOutputs& outputs)
             {
                 const std::vector<double> bars = BarLines(sections, song.DurationMs());
@@ -375,7 +681,7 @@ namespace osubilstm::infer
                     b += count;
                     const double lagMs = repeatLagMs(frameOf(startMs), frameOf(endMs - 1.0), startMs);
 
-                    if(lagMs <= 0.0 || startMs - lagMs < 0.0) continue;
+                    if(lagMs <= 0.0 || startMs - lagMs < 0.0 || !sameVariant(startMs, endMs, lagMs)) continue;
 
                     const auto first = std::ranges::lower_bound(times, startMs - 1.0);
                     const auto last = std::ranges::lower_bound(times, endMs - 1.0);
@@ -399,7 +705,7 @@ namespace osubilstm::infer
             PlacementSettings placementSettings() const
             {
                 PlacementSettings settings;
-                settings.Temperature = 0.6 + 0.8 * options.Creativity;
+                settings.Temperature = temperatureFor(options.Creativity);
                 settings.SliderMultiplier = options.SliderMultiplier.value_or(prior.SliderMultiplier);
                 settings.MaxDivisor = options.Stars < 3.0 ? 4 : 8;
                 settings.Extended = predictor.PredictsDescriptors();
@@ -409,8 +715,9 @@ namespace osubilstm::infer
 
             NoteSlot slotFor(size_t index) const
             {
+                const Variant& variant = variants[variantAt(times[index])];
                 const double energy = song.Music.empty() ? 0.0 : song.Music[frameOf(times[index])].RelativeEnergy / pack::RELATIVE_ENERGY_SCALE;
-                const double scale = std::clamp(1.0 + ENERGY_TEMPERATURE * options.Creativity * energy, 0.8, 1.25);
+                const double scale = std::clamp(1.0 + ENERGY_TEMPERATURE * variant.Creativity * energy, 0.8, 1.25) * temperatureFor(variant.Creativity) / temperatureFor(options.Creativity);
                 return {times[index], index + 1 < times.size() ? times[index + 1] : song.DurationMs(), scale};
             }
 
@@ -425,7 +732,7 @@ namespace osubilstm::infer
 
             void placeAll()
             {
-                const FrameOutputs outputs = predictor.RunSong(encode(Content::Placeholders), {false, true, false, 0u}, 0.0f);
+                const FrameOutputs outputs = passOutputs(Content::Placeholders, {false, true, false, 0u});
                 const PlacementSettings settings = placementSettings();
                 PlacementContext context;
                 notes.clear();
@@ -437,6 +744,240 @@ namespace osubilstm::infer
                 }
 
                 log(std::format("[placement] first draft placed ({} objects)", notes.size()));
+            }
+
+            void loadEdit()
+            {
+                const std::string text = readText(*options.EditPath);
+                editMap = osu::ParseBeatmap(text);
+
+                if(editMap->Mode != 0) throw std::runtime_error(std::format("{} is not an osu!standard map", options.EditPath->string()));
+                if(editMap->HitObjects.empty()) throw std::runtime_error(std::format("{} has no hit objects", options.EditPath->string()));
+
+                editTitle = metadataValue(text, "Title");
+                editArtist = metadataValue(text, "Artist");
+                editVersion = metadataValue(text, "Version");
+                prior.CircleSize = editMap->CircleSize;
+                prior.ApproachRate = editMap->ApproachRate;
+                prior.OverallDifficulty = editMap->OverallDifficulty;
+                prior.HpDrainRate = editMap->HpDrainRate;
+                prior.SliderMultiplier = editMap->SliderMultiplier;
+                prior.SliderTickRate = editMap->SliderTickRate;
+                const pack::EncodedDiff diff = pack::EncodeDiff(*editMap, song.Frames);
+                Variant& variant = variants.front();
+                variant.Info = diff.Info;
+                variant.Density = options.Density.value_or(diff.Record.Density);
+                variant.Style[config::STYLE_SLIDERS] = static_cast<float>(options.SliderShare.value_or(diff.Record.Style[config::STYLE_SLIDERS]));
+                variant.Style[config::STYLE_TRIPLETS] = static_cast<float>(options.TripletShare.value_or(diff.Record.Style[config::STYLE_TRIPLETS]));
+                variant.Style[config::STYLE_STREAMS] = static_cast<float>(options.StreamShare.value_or(diff.Record.Style[config::STYLE_STREAMS]));
+                variant.Style[config::STYLE_SPACING] = static_cast<float>(options.SpacingPx ? *options.SpacingPx / config::STYLE_SPACING_PX : diff.Record.Style[config::STYLE_SPACING]);
+                log(std::format("[edit] {} [{}]: {} objects", options.EditPath->filename().string(), editVersion, editMap->HitObjects.size()));
+            }
+
+            void loadEditTiming()
+            {
+                bool inKiai = false;
+
+                for(const osu::TimingPoint& point : editMap->TimingPoints)
+                {
+                    if(point.Uninherited && point.BeatLength > 0.0) sections.push_back({sections.empty() ? 0.0 : point.OffsetMs, 60000.0 / point.BeatLength, point.OffsetMs, std::max(1, point.Meter)});
+
+                    if(point.Kiai() == inKiai) continue;
+
+                    inKiai = point.Kiai();
+
+                    if(inKiai) kiai.push_back({point.OffsetMs, song.DurationMs()});
+                    else kiai.back().EndMs = point.OffsetMs;
+                }
+
+                report.Sections = sections;
+                log(std::format("[timing] {} red line(s) and {} kiai section(s) from the map", sections.size(), kiai.size()));
+            }
+
+            PlacedNote noteFromObject(const osu::HitObject& object) const
+            {
+                PlacedNote note;
+                note.Object = object;
+                note.ExitX = object.X;
+                note.ExitY = object.Y;
+
+                if(object.Type != osu::HitType::Slider) return note;
+
+                note.Velocity = editMap->SliderVelocityAt(object.TimeMs);
+
+                if(object.Slides % 2 == 0) return note;
+
+                const std::vector<osu::PathPoint> path = osu::EvaluateSliderPath(object);
+                note.ExitX = path.back().X;
+                note.ExitY = path.back().Y;
+                return note;
+            }
+
+            bool editable(double timeMs) const
+            {
+                return std::ranges::any_of(editRanges, [timeMs](const TimeRange& range) { return range.Contains(timeMs); });
+            }
+
+            void buildEditRanges()
+            {
+                editRanges = options.Regenerate;
+
+                if(options.ContinueFromMs)
+                {
+                    const double fromMs = *options.ContinueFromMs;
+                    const size_t variant = variantAt(fromMs);
+                    const std::vector<double> bars = BarLines(sections, song.DurationMs());
+                    const size_t next = static_cast<size_t>(std::ranges::upper_bound(bars, fromMs) - bars.begin()) + static_cast<size_t>(std::max(0, options.ContinueBars - 1));
+                    const double endMs = variant > 0 ? options.Segments[variant - 1].Range.EndMs : (next < bars.size() ? bars[next] : song.DurationMs());
+                    editRanges.push_back({fromMs + 1.0, endMs});
+                }
+
+                if(editRanges.empty()) std::ranges::transform(options.Segments, std::back_inserter(editRanges), &Segment::Range);
+                if(editRanges.empty()) throw std::runtime_error("--from needs something to rewrite: --regenerate, --continue-from or --segment");
+
+                editRanges = mergedRanges(editRanges);
+
+                for(const TimeRange& range : editRanges) log(std::format("[edit] rewriting {}-{}", FormatTimecode(range.StartMs), FormatTimecode(range.EndMs)));
+            }
+
+            bool explicitDensity(const TimeRange& range) const
+            {
+                const size_t variant = variantAt(range.StartMs);
+
+                if(variant == 0) return false;
+
+                const Segment& segment = options.Segments[variant - 1];
+                return segment.Density || segment.Intensity || segment.Descriptors.contains(pack::DescriptorName(pack::DESC_DENSITY));
+            }
+
+            std::vector<double> regeneratedTimes(const std::vector<PlacedNote>& locked)
+            {
+                const FrameOutputs outputs = passOutputs(Content::Timing, {false, false, false, 0u});
+                RhythmSettings settings = rhythmSettings();
+
+                for(const TimeRange& range : editRanges)
+                {
+                    const long count = std::ranges::count_if(editMap->HitObjects, [&](const osu::HitObject& object) { return range.Contains(object.TimeMs); });
+                    settings.Regions.push_back({frameEnd(range.StartMs), frameEnd(range.EndMs), variants[variantAt(range.StartMs)].Density, explicitDensity(range) ? -1 : static_cast<int>(count)});
+                }
+
+                std::vector<double> fresh;
+
+                for(double time : PickNoteTimes(outputs, sections, settings).TimesMs)
+                {
+                    if(editable(time) && !clashes(locked, time)) fresh.push_back(time);
+                }
+
+                return fresh;
+            }
+
+            bool clashes(const std::vector<PlacedNote>& locked, double timeMs) const
+            {
+                const double gapMs = rhythmSettings().MinimumGapBeats * SectionAt(sections, timeMs).BeatMs() - 1.0;
+                const auto after = std::ranges::lower_bound(locked, timeMs, {}, [](const PlacedNote& note) { return static_cast<double>(note.Object.TimeMs); });
+
+                if(after != locked.end() && after->Object.TimeMs - timeMs < gapMs) return true;
+                if(after == locked.begin()) return false;
+
+                const PlacedNote& before = *std::prev(after);
+                return timeMs - objectEndMs(before.Object, before.Velocity) < gapMs;
+            }
+
+            void regenerateEdits()
+            {
+                buildEditRanges();
+                std::vector<PlacedNote> original;
+
+                for(const osu::HitObject& object : editMap->HitObjects) original.push_back(noteFromObject(object));
+
+                std::ranges::stable_sort(original, {}, [](const PlacedNote& note) { return note.Object.TimeMs; });
+                notes = original;
+                times.clear();
+                std::ranges::transform(notes, std::back_inserter(times), [](const PlacedNote& note) { return static_cast<double>(note.Object.TimeMs); });
+                const double speedLimit = maximumSpeed();
+                std::vector<PlacedNote> locked;
+                std::vector<double> fresh;
+
+                for(const PlacedNote& note : original)
+                {
+                    if(!editable(note.Object.TimeMs)) locked.push_back(note);
+                    else if(options.KeepRhythm) fresh.push_back(note.Object.TimeMs);
+                }
+
+                if(!options.KeepRhythm) fresh = regeneratedTimes(locked);
+
+                mergeEditNotes(locked, fresh);
+                log(std::format("[edit] {} notes kept, {} notes to place ({})", locked.size(), fresh.size(), options.KeepRhythm ? "same rhythm" : "new rhythm"));
+
+                for(const TimeRange& range : editRanges) regenerateRange(range, speedLimit);
+            }
+
+            void mergeEditNotes(const std::vector<PlacedNote>& locked, const std::vector<double>& fresh)
+            {
+                notes.clear();
+                times.clear();
+                size_t k = 0;
+
+                for(double time : fresh)
+                {
+                    for(; k < locked.size() && locked[k].Object.TimeMs < time; ++k) notes.push_back(locked[k]);
+
+                    PlacedNote placeholder;
+                    placeholder.Object.TimeMs = static_cast<int>(std::lround(time));
+                    placeholder.ExitX = placeholder.Object.X;
+                    placeholder.ExitY = placeholder.Object.Y;
+                    notes.push_back(placeholder);
+                }
+
+                notes.insert(notes.end(), locked.begin() + static_cast<long>(k), locked.end());
+
+                for(const PlacedNote& note : notes) times.push_back(note.Object.TimeMs);
+            }
+
+            void regenerateRange(const TimeRange& range, double speedLimit)
+            {
+                const size_t first = static_cast<size_t>(std::ranges::lower_bound(times, range.StartMs) - times.begin());
+                const size_t end = static_cast<size_t>(std::ranges::lower_bound(times, range.EndMs) - times.begin());
+
+                for(size_t i = first; i < end;)
+                {
+                    const double limitMs = std::min(SPAN_LIMIT_MS, MAX_SPAN_BARS * SectionAt(sections, times[i]).BeatMs() * SectionAt(sections, times[i]).Meter);
+                    size_t last = i + 1;
+
+                    while(last < end && times[last] - times[i] < limitMs) ++last;
+
+                    regenerateChunk(i, last, end, speedLimit);
+                    i = last;
+                }
+            }
+
+            void regenerateChunk(size_t first, size_t last, size_t rangeEnd, double speedLimit)
+            {
+                const int firstFrame = frameOf(times[first]);
+                const int lastFrame = frameOf(times[last - 1]);
+                const int start = std::clamp((firstFrame + lastFrame) / 2 - config::WINDOW_SIZE / 2, 0, std::max(0, song.Frames - config::WINDOW_SIZE));
+                const int maskEnd = std::min(start + config::WINDOW_SIZE, frameOf(times[rangeEnd - 1]) + 1);
+                const Span span{first, last, {static_cast<uint32_t>(start), 1.0f, static_cast<uint32_t>(firstFrame), static_cast<uint32_t>(maskEnd)}};
+                const std::vector<FrameOutputs> outputs = predictor.RunWindows(encode(Content::Placed, variantAt(times[first])), {false, true, false, 0u}, std::span(&span.Request, 1));
+                const bool checkNext = last == rangeEnd;
+                double bestScore = -1e18;
+                bool bestReaches = false;
+                std::vector<PlacedNote> best;
+
+                for(int c = 0; c < options.Candidates; ++c)
+                {
+                    std::vector<PlacedNote> chain = sampleChain(outputs.front(), span);
+                    const bool reaches = !checkNext || reachesNext(chain, span, speedLimit);
+                    const double score = scoreChain(outputs.front(), span, chain);
+
+                    if((bestReaches && !reaches) || (reaches == bestReaches && score <= bestScore)) continue;
+
+                    bestScore = score;
+                    bestReaches = reaches;
+                    best = std::move(chain);
+                }
+
+                std::ranges::copy(best, notes.begin() + static_cast<long>(first));
             }
 
             double maximumSpeed() const
@@ -455,6 +996,13 @@ namespace osubilstm::infer
                 return SPEED_MARGIN * speeds[static_cast<size_t>(SPEED_PERCENTILE * (speeds.size() - 1))];
             }
 
+            bool reviewable(size_t first, size_t last) const
+            {
+                if(!editMap) return true;
+
+                return std::ranges::any_of(editRanges, [&](const TimeRange& range) { return range.Contains(times[first]) && range.Contains(times[last - 1]); });
+            }
+
             std::vector<Span> spans(int round) const
             {
                 const std::vector<double> bars = BarLines(sections, song.DurationMs());
@@ -471,7 +1019,7 @@ namespace osubilstm::infer
                     const size_t last = static_cast<size_t>(std::ranges::lower_bound(times, endMs - 1.0) - times.begin());
                     b += count;
 
-                    if(last - first < 2) continue;
+                    if(last - first < 2 || !reviewable(first, last)) continue;
 
                     const int firstFrame = frameOf(times[first]);
                     const int lastFrame = frameOf(times[last - 1]);
@@ -483,6 +1031,33 @@ namespace osubilstm::infer
                 }
 
                 return result;
+            }
+
+            std::vector<FrameOutputs> runSpans(const std::vector<Span>& work)
+            {
+                std::vector<FrameOutputs> outputs(work.size(), FrameOutputs(0, 0));
+
+                for(size_t variant = 0; variant < variants.size(); ++variant)
+                {
+                    std::vector<size_t> members;
+                    std::vector<WindowRequest> requests;
+
+                    for(size_t k = 0; k < work.size(); ++k)
+                    {
+                        if(variantAt(times[work[k].First]) != variant) continue;
+
+                        members.push_back(k);
+                        requests.push_back(work[k].Request);
+                    }
+
+                    if(requests.empty()) continue;
+
+                    std::vector<FrameOutputs> results = predictor.RunWindows(encode(Content::Placed, variant), {false, true, false, 0u}, requests);
+
+                    for(size_t m = 0; m < members.size(); ++m) outputs[members[m]] = std::move(results[m]);
+                }
+
+                return outputs;
             }
 
             const float* rowOf(const FrameOutputs& outputs, const Span& span, size_t index) const
@@ -623,7 +1198,7 @@ namespace osubilstm::infer
             {
                 const double lagMs = repeatLagMs(span);
 
-                if(lagMs <= 0.0) return false;
+                if(lagMs <= 0.0 || variantAt(times[span.First]) != variantAt(times[span.First] - lagMs)) return false;
 
                 const std::vector<size_t> sources = sourceNotes(span, lagMs);
 
@@ -683,13 +1258,10 @@ namespace osubilstm::infer
             void review(int round)
             {
                 const std::vector<Span> work = spans(round);
-                std::vector<WindowRequest> requests;
 
-                for(const Span& span : work) requests.push_back(span.Request);
+                if(work.empty()) return;
 
-                if(requests.empty()) return;
-
-                const std::vector<FrameOutputs> outputs = predictor.RunWindows(encode(Content::Placed), {false, true, false, 0u}, requests);
+                const std::vector<FrameOutputs> outputs = runSpans(work);
                 const double speedLimit = maximumSpeed();
                 std::vector<double> scores;
 
@@ -730,15 +1302,16 @@ namespace osubilstm::infer
             void write()
             {
                 count();
-                const std::string title = options.Title.empty() ? song.AudioPath.stem().string() : options.Title;
+                const std::string title = !options.Title.empty() ? options.Title : (!editTitle.empty() ? editTitle : song.AudioPath.stem().string());
+                const std::string artist = !options.Artist.empty() ? options.Artist : (!editArtist.empty() ? editArtist : DEFAULT_ARTIST);
                 const osu::Beatmap map = beatmap(Content::Placed);
                 osu::BeatmapMetadata metadata;
                 metadata.Title = title;
-                metadata.Artist = options.Artist;
+                metadata.Artist = artist;
                 metadata.PreviewTimeMs = static_cast<int>(kiai.empty() ? PREVIEW_FRACTION * song.DurationMs() : kiai.front().StartMs);
                 const std::string text = osu::FormatBeatmap(map, metadata);
                 std::filesystem::create_directories(options.OutputDirectory);
-                report.OsuPath = options.OutputDirectory / osu::SafeFileName(std::format("{} - {} ({}) [{}].osu", options.Artist, title, options.Creator, map.Version));
+                report.OsuPath = options.OutputDirectory / osu::SafeFileName(std::format("{} - {} ({}) [{}].osu", artist, title, map.Creator, map.Version));
                 std::ofstream(report.OsuPath, std::ios::binary) << text;
                 const std::filesystem::path audioCopy = options.OutputDirectory / song.AudioPath.filename();
 
@@ -748,7 +1321,7 @@ namespace osubilstm::infer
 
                 if(!options.WriteOsz) return;
 
-                report.OszPath = options.OutputDirectory / osu::SafeFileName(std::format("{} - {}.osz", options.Artist, title));
+                report.OszPath = options.OutputDirectory / osu::SafeFileName(std::format("{} - {}.osz", artist, title));
                 const std::vector<std::byte> beatmapBytes(reinterpret_cast<const std::byte*>(text.data()), reinterpret_cast<const std::byte*>(text.data()) + text.size());
                 const std::vector<osu::OszEntry> entries{{song.AudioPath.filename().string(), song.AudioBytes}, {report.OsuPath.filename().string(), beatmapBytes}};
                 osu::WriteOsz(report.OszPath, entries);
