@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <infer/Tempo.hpp>
 #include <vector>
 
@@ -18,6 +19,8 @@ namespace osubilstm::infer
         double Density = 1.6;
         double MinimumGapBeats = 0.25;
         int MaxDivisor = 8;
+        double LogitNoise = 0.0;
+        uint32_t NoiseSeed = 0;
         std::vector<DensityRegion> Regions;
     };
 

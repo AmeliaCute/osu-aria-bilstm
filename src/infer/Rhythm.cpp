@@ -3,6 +3,7 @@
 #include <cmath>
 #include <infer/Rhythm.hpp>
 #include <iterator>
+#include <random>
 
 namespace osubilstm::infer
 {
@@ -56,9 +57,12 @@ namespace osubilstm::infer
         std::vector<double> minimumGap(static_cast<size_t>(frames));
         std::vector<double> beatFrames(static_cast<size_t>(frames));
 
+        std::mt19937 random(settings.NoiseSeed);
+        std::normal_distribution<double> noise(0.0, std::max(settings.LogitNoise, 1e-12));
+
         for(int t = 0; t < frames; ++t)
         {
-            probability[t] = 1.0 / (1.0 + std::exp(-outputs.Logit(t, config::OUT_NOTE)));
+            probability[t] = 1.0 / (1.0 + std::exp(-(outputs.Logit(t, config::OUT_NOTE) + (settings.LogitNoise > 0.0 ? noise(random) : 0.0))));
             beatFrames[t] = SectionAt(sections, t * config::FRAME_DT_MS).BeatMs() / config::FRAME_DT_MS;
             minimumGap[t] = std::max(1.0, settings.MinimumGapBeats * beatFrames[t] - 1.0);
         }

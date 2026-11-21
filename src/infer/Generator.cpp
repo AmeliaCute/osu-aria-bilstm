@@ -19,6 +19,7 @@
 #include <random>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 
 namespace osubilstm::infer
 {
@@ -46,6 +47,12 @@ namespace osubilstm::infer
         constexpr double KIAI_OFF_INTENSITY = 0.2;
         constexpr double BASE_TEMPERATURE = 0.6;
         constexpr double CREATIVITY_TEMPERATURE = 0.8;
+        constexpr double EDIT_RHYTHM_NOISE = 0.6;
+        constexpr int EDIT_RHYTHM_ATTEMPTS = 6;
+        constexpr double EDIT_MAX_SHARED_TIMES = 0.6;
+        constexpr double EDIT_MIN_CREATIVITY = 0.5;
+        constexpr double EDIT_MIN_MOVE_PX = 40.0;
+        constexpr double EDIT_NEW_NOTE_PX = 2.0 * EDIT_MIN_MOVE_PX;
         constexpr const char* DEFAULT_ARTIST = "Unknown";
         constexpr const char* DEFAULT_CREATOR = "osu-bilstm";
 
@@ -255,6 +262,9 @@ namespace osubilstm::infer
             std::string editArtist;
             std::string editVersion;
             std::vector<TimeRange> editRanges;
+            std::vector<PlacedNote> editOriginal;
+            double editMovedPx = 0.0;
+            int editPlaced = 0;
             std::vector<TempoSection> sections;
             std::vector<KiaiRange> kiai;
             std::vector<double> times;
@@ -861,14 +871,57 @@ namespace osubilstm::infer
                     settings.Regions.push_back({frameEnd(range.StartMs), frameEnd(range.EndMs), variants[variantAt(range.StartMs)].Density, explicitDensity(range) ? -1 : static_cast<int>(count)});
                 }
 
-                std::vector<double> fresh;
+                std::vector<double> best;
+                double bestShared = 2.0;
 
-                for(double time : PickNoteTimes(outputs, sections, settings).TimesMs)
+                for(int attempt = 0; attempt < EDIT_RHYTHM_ATTEMPTS && bestShared > EDIT_MAX_SHARED_TIMES; ++attempt)
                 {
-                    if(editable(time) && !clashes(locked, time)) fresh.push_back(time);
+                    settings.LogitNoise = EDIT_RHYTHM_NOISE * attempt;
+                    settings.NoiseSeed = static_cast<uint32_t>(random());
+                    std::vector<double> fresh;
+
+                    for(double time : PickNoteTimes(outputs, sections, settings).TimesMs)
+                    {
+                        if(editable(time) && !clashes(locked, time)) fresh.push_back(time);
+                    }
+
+                    const double shared = sharedTimeShare(fresh);
+
+                    if(shared >= bestShared) continue;
+
+                    bestShared = shared;
+                    best = std::move(fresh);
                 }
 
-                return fresh;
+                log(std::format("[edit] new rhythm: {:.0f} % of its notes fall on a time the old map already used", 100.0 * std::min(bestShared, 1.0)));
+                return best;
+            }
+
+            const PlacedNote* originalAt(int timeMs) const
+            {
+                const auto found = std::ranges::lower_bound(editOriginal, timeMs - 1, {}, [](const PlacedNote& note) { return note.Object.TimeMs; });
+                return found != editOriginal.end() && found->Object.TimeMs <= timeMs + 1 ? &*found : nullptr;
+            }
+
+            double sharedTimeShare(const std::vector<double>& fresh) const
+            {
+                if(fresh.empty()) return 1.0;
+
+                const long shared = std::ranges::count_if(fresh, [&](double time) { return originalAt(static_cast<int>(std::lround(time))) != nullptr; });
+                return static_cast<double>(shared) / static_cast<double>(fresh.size());
+            }
+
+            double movedFromOriginal(const std::vector<PlacedNote>& chain) const
+            {
+                double moved = 0.0;
+
+                for(const PlacedNote& note : chain)
+                {
+                    const PlacedNote* old = originalAt(note.Object.TimeMs);
+                    moved += !old || old->Object.Type != note.Object.Type ? EDIT_NEW_NOTE_PX : std::hypot(old->Object.X - note.Object.X, old->Object.Y - note.Object.Y);
+                }
+
+                return chain.empty() ? 0.0 : moved / static_cast<double>(chain.size());
             }
 
             bool clashes(const std::vector<PlacedNote>& locked, double timeMs) const
@@ -891,6 +944,7 @@ namespace osubilstm::infer
                 for(const osu::HitObject& object : editMap->HitObjects) original.push_back(noteFromObject(object));
 
                 std::ranges::stable_sort(original, {}, [](const PlacedNote& note) { return note.Object.TimeMs; });
+                editOriginal = original;
                 notes = original;
                 times.clear();
                 std::ranges::transform(notes, std::back_inserter(times), [](const PlacedNote& note) { return static_cast<double>(note.Object.TimeMs); });
@@ -910,6 +964,8 @@ namespace osubilstm::infer
                 log(std::format("[edit] {} notes kept, {} notes to place ({})", locked.size(), fresh.size(), options.KeepRhythm ? "same rhythm" : "new rhythm"));
 
                 for(const TimeRange& range : editRanges) regenerateRange(range, speedLimit);
+
+                log(std::format("[edit] {} notes placed, heads {:.0f} px away from the old notes on average (new or retyped notes count {:.0f} px)", editPlaced, editPlaced > 0 ? editMovedPx / editPlaced : 0.0, EDIT_NEW_NOTE_PX));
             }
 
             void mergeEditNotes(const std::vector<PlacedNote>& locked, const std::vector<double>& fresh)
@@ -960,23 +1016,26 @@ namespace osubilstm::infer
                 const Span span{first, last, {static_cast<uint32_t>(start), 1.0f, static_cast<uint32_t>(firstFrame), static_cast<uint32_t>(maskEnd)}};
                 const std::vector<FrameOutputs> outputs = predictor.RunWindows(encode(Content::Placed, variantAt(times[first])), {false, true, false, 0u}, std::span(&span.Request, 1));
                 const bool checkNext = last == rangeEnd;
-                double bestScore = -1e18;
-                bool bestReaches = false;
+                std::tuple<bool, bool, double> bestKey{false, false, -1e18};
+                double bestMoved = 0.0;
                 std::vector<PlacedNote> best;
 
                 for(int c = 0; c < options.Candidates; ++c)
                 {
-                    std::vector<PlacedNote> chain = sampleChain(outputs.front(), span);
-                    const bool reaches = !checkNext || reachesNext(chain, span, speedLimit);
-                    const double score = scoreChain(outputs.front(), span, chain);
+                    std::vector<PlacedNote> chain = sampleChain(outputs.front(), span, EDIT_MIN_CREATIVITY);
+                    const double moved = movedFromOriginal(chain);
+                    const bool distinct = moved >= EDIT_MIN_MOVE_PX;
+                    const std::tuple<bool, bool, double> key{!checkNext || reachesNext(chain, span, speedLimit), distinct, distinct ? scoreChain(outputs.front(), span, chain) : moved};
 
-                    if((bestReaches && !reaches) || (reaches == bestReaches && score <= bestScore)) continue;
+                    if(!best.empty() && key <= bestKey) continue;
 
-                    bestScore = score;
-                    bestReaches = reaches;
+                    bestKey = key;
+                    bestMoved = moved;
                     best = std::move(chain);
                 }
 
+                editMovedPx += bestMoved * static_cast<double>(best.size());
+                editPlaced += static_cast<int>(best.size());
                 std::ranges::copy(best, notes.begin() + static_cast<long>(first));
             }
 
@@ -1079,9 +1138,10 @@ namespace osubilstm::infer
                 return score / static_cast<double>(chain.size());
             }
 
-            std::vector<PlacedNote> sampleChain(const FrameOutputs& outputs, const Span& span)
+            std::vector<PlacedNote> sampleChain(const FrameOutputs& outputs, const Span& span, double minimumCreativity = 0.0)
             {
-                const PlacementSettings settings = placementSettings();
+                PlacementSettings settings = placementSettings();
+                settings.Temperature = std::max(settings.Temperature, temperatureFor(minimumCreativity));
                 PlacementContext context = contextBefore(span.First);
                 std::vector<PlacedNote> chain;
 
