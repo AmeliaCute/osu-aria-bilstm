@@ -86,6 +86,22 @@ namespace osubilstm::kernels
         return (state.BeatLength > 1.0 && state.Meter > 0) ? WrappedPhase(timeMs - state.OffsetMs, state.BeatLength * state.Meter) : 0.0;
     }
 
+    __host__ __device__ inline int MetricLevel(const TimingState& state, double timeMs)
+    {
+        if(!state.Timed || state.BeatLength <= 1.0 || state.Meter <= 0) return config::N_METRIC_LEVELS - 1;
+
+        const double beats = WrappedPhase(timeMs - state.OffsetMs, state.BeatLength * state.Meter) * state.Meter;
+        const double nearest = round(beats);
+
+        if(fabs(beats - nearest) * state.BeatLength > config::FRAME_DT_MS) return config::N_METRIC_LEVELS - 1;
+
+        const int beat = static_cast<int>(nearest) % state.Meter;
+
+        if(beat == 0) return 0;
+
+        return state.Meter % 2 == 0 && beat == state.Meter / 2 ? 1 : 2;
+    }
+
     __host__ __device__ inline double ClampUnit(double value)
     {
         return fmin(fmax(value, 0.0), 1.0);

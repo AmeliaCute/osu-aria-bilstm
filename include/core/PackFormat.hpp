@@ -15,6 +15,7 @@ namespace osubilstm::pack
     inline constexpr uint8_t TYPE_SPINNER_BIT = 4;
     inline constexpr uint8_t FLAG_NEW_COMBO = 1;
     inline constexpr uint8_t FLAG_HAS_HITSOUND = 16;
+    inline constexpr uint8_t FLAG_DRAFT_HIDDEN = 32;
     inline constexpr int COMBO_SKIP_SHIFT = 1;
     inline constexpr int NORMAL_SET_SHIFT = 3;
     inline constexpr int ADDITION_SET_SHIFT = 5;

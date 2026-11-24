@@ -42,7 +42,13 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswresample)
 pkg_check_modules(URING REQUIRED IMPORTED_TARGET liburing)
 
-set(OSUBILSTM_WARNINGS -Wall -Wextra -Wpedantic -Werror)
+set(OSUBILSTM_WARNINGS
+    -Wall
+    -Wextra
+    -Wpedantic
+    -Werror
+    $<$<COMPILE_LANGUAGE:CUDA>:-Wno-unknown-cuda-version>
+)
 
 function(osubilstm_module name)
     file(GLOB sources CONFIGURE_DEPENDS

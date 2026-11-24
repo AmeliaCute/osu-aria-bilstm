@@ -38,6 +38,7 @@ namespace osubilstm::kernels
     inline constexpr uint32_t DESCRIPTORS_AVAILABLE = 4;
     inline constexpr uint32_t ALL_DESCRIPTORS = (1u << config::N_DESCRIPTORS) - 1u;
     inline constexpr uint32_t LEGACY_KNOB_MASK = (1u << config::N_LEGACY_KNOBS) - 1u;
+    inline constexpr uint32_t ALL_METRIC_LEVELS = (1u << config::N_METRIC_LEVELS) - 1u;
     inline constexpr uint8_t NO_PATH_SHAPE = 255;
 
     inline constexpr uint8_t TARGET_NOTE = 1;
@@ -88,6 +89,7 @@ namespace osubilstm::kernels
         float KeepGeometry;
         uint32_t SpanStart;
         uint32_t SpanEnd;
+        uint32_t HiddenLevels;
         float Descriptors[config::N_DESCRIPTORS];
         float Tags[config::N_TAGS];
         uint32_t HiddenDescriptors;
@@ -115,6 +117,7 @@ namespace osubilstm::kernels
         float StarHiddenProbability = static_cast<float>(config::STAR_HIDDEN_PROB);
         float TimingHiddenProbability = static_cast<float>(config::TIMING_HIDDEN_PROB);
         float FixProbability = static_cast<float>(config::FIX_MODE_PROB);
+        float MetricMaskProbability = static_cast<float>(config::METRIC_MASK_PROB);
         float KnobHiddenProbability = static_cast<float>(config::KNOB_HIDDEN_PROB);
         float DescriptorSubsetProbability = static_cast<float>(config::DESCRIPTOR_SUBSET_PROB);
         float TagHiddenProbability = static_cast<float>(config::TAG_HIDDEN_PROB);

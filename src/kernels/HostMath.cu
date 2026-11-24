@@ -85,6 +85,11 @@ namespace osubilstm::kernels
         return FrameTimeMs(frame);
     }
 
+    int MetricLevelHost(double beatLength, double offsetMs, int meter, double timeMs)
+    {
+        return MetricLevel({beatLength, offsetMs, meter, false, true}, timeMs);
+    }
+
     void ConditioningRowsHost(const pack::TimingRecord* records, int count, const pack::DiffRecord& diff, int frame, float* rows)
     {
         ConditioningRows(records, count, diff, frame, rows);

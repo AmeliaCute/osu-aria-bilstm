@@ -77,7 +77,7 @@ namespace osubilstm::config
     inline constexpr int HIDDEN_SIZE = 256;
     inline constexpr int NUM_LAYERS = 2;
     inline constexpr float DROPOUT_RATE = 0.2f;
-    inline constexpr int WINDOW_SIZE = 1024;
+    inline constexpr int WINDOW_SIZE = 2048;
     inline constexpr int BATCH_SIZE = 64;
     inline constexpr double WINDOW_COVERAGE = 1.5;
 
@@ -203,6 +203,12 @@ namespace osubilstm::config
     inline constexpr double TIMING_HIDDEN_PROB = 0.5;
     inline constexpr double FIX_MODE_PROB = 0.5;
     inline constexpr int FIX_SPAN_MAX_BARS = 8;
+    inline constexpr double EMPTY_DRAFT_PROB = 0.25;
+    inline constexpr double RANDOM_KEEP_MIN = 0.1;
+    inline constexpr double RANDOM_KEEP_SPAN = 0.8;
+    inline constexpr int N_METRIC_LEVELS = 4;
+    inline constexpr double METRIC_MASK_PROB = 0.4;
+    inline constexpr double METRIC_KEEP_MIN = 0.75;
 
     inline constexpr int PEAK_RADIUS = 2;
     inline constexpr int CONTEXT_LAG = PEAK_RADIUS + 1;

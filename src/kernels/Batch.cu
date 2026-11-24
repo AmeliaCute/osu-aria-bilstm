@@ -81,6 +81,19 @@ namespace osubilstm::kernels
             state.SpanEnd = state.SpanStart + static_cast<uint32_t>(length);
         }
 
+        __device__ void drawDraftMask(const AugmentSettings& augment, WindowState& state)
+        {
+            state.KeepGeometry = uniformAt(state.Seed, 8) < config::EMPTY_DRAFT_PROB ? 0.0f : static_cast<float>(config::RANDOM_KEEP_MIN + config::RANDOM_KEEP_SPAN * uniformAt(state.Seed, 9));
+            state.HiddenLevels = 0u;
+
+            if(!augment.Enabled || (state.Flags & (WINDOW_DRAFT | WINDOW_FIX)) != WINDOW_DRAFT) return;
+            if(uniformAt(state.Seed, 17) >= augment.MetricMaskProbability) return;
+
+            const int cut = 1 + min(static_cast<int>(uniformAt(state.Seed, 18) * (config::N_METRIC_LEVELS - 1)), config::N_METRIC_LEVELS - 2);
+            state.KeepGeometry = static_cast<float>(config::METRIC_KEEP_MIN + (1.0 - config::METRIC_KEEP_MIN) * uniformAt(state.Seed, 19));
+            state.HiddenLevels = ALL_METRIC_LEVELS & ~((1u << cut) - 1u);
+        }
+
         __device__ uint32_t hiddenDescriptors(const AugmentSettings& augment, const WindowState& state)
         {
             if(!augment.Enabled) return augment.ForceKnobsHidden ? ALL_DESCRIPTORS : augment.ForceHiddenDescriptors;
@@ -136,7 +149,7 @@ namespace osubilstm::kernels
             state.Flags = windowFlags(augment, state.Seed, state.Actual) | (augment.TrainKnownNotes ? WINDOW_TRAIN_KNOWN : 0u);
             state.PhaseShift = (2.0f * uniformAt(state.Seed, 6) - 1.0f) * augment.JitterFrames;
             state.TempoScale = 1.0f + (2.0f * uniformAt(state.Seed, 7) - 1.0f) * augment.TempoJitter;
-            state.KeepGeometry = uniformAt(state.Seed, 8) < 0.25f ? 0.0f : 0.5f + 0.35f * uniformAt(state.Seed, 9);
+            drawDraftMask(augment, state);
             const pack::NoteEvent* events = data.Events + diff.FirstEvent;
             const int first = lowerBoundFrame(events, static_cast<int>(diff.EventCount), reference.Start);
             const int last = lowerBoundFrame(events, static_cast<int>(diff.EventCount), reference.Start + static_cast<uint32_t>(state.Actual));
@@ -227,11 +240,19 @@ namespace osubilstm::kernels
             PhaseRows(beat, measure, conditioning + 8);
         }
 
+        __device__ int metricLevelAt(const DatasetView& data, const pack::DiffRecord& diff, uint32_t frame)
+        {
+            const double timeMs = FrameTimeMs(static_cast<int>(frame));
+            return MetricLevel(TimingStateAt(data.Timing + diff.FirstTiming, static_cast<int>(diff.TimingCount), timeMs), timeMs);
+        }
+
         __device__ bool geometryKnown(const DatasetView& data, const pack::DiffRecord& diff, const WindowState& state, int noteIndex)
         {
-            const uint32_t frame = data.Events[diff.FirstEvent + noteIndex].Frame;
+            const pack::NoteEvent& event = data.Events[diff.FirstEvent + noteIndex];
 
-            if(frame >= state.SpanStart && frame < state.SpanEnd) return false;
+            if(event.Flags & pack::FLAG_DRAFT_HIDDEN) return false;
+            if(event.Frame >= state.SpanStart && event.Frame < state.SpanEnd) return false;
+            if(state.HiddenLevels != 0u && ((state.HiddenLevels >> metricLevelAt(data, diff, event.Frame)) & 1u)) return false;
 
             return uniformAt(state.Seed ^ 0xA5A5A5A5ull, static_cast<uint64_t>(noteIndex)) < state.KeepGeometry;
         }
