@@ -1,5 +1,6 @@
 #include <kernels/HostMath.hpp>
 #include <osu/BeatmapWriter.hpp>
+#include <osu/Fingerprint.hpp>
 #include <osu/OszWriter.hpp>
 #include <osu/SliderPath.hpp>
 #include <pack/MapDescriptors.hpp>
@@ -1432,7 +1433,8 @@ namespace osubilstm::infer
                 count();
                 const std::string title = !options.Title.empty() ? options.Title : (!editTitle.empty() ? editTitle : song.AudioPath.stem().string());
                 const std::string artist = !options.Artist.empty() ? options.Artist : (!editArtist.empty() ? editArtist : DEFAULT_ARTIST);
-                const osu::Beatmap map = beatmap(Content::Placed);
+                osu::Beatmap map = beatmap(Content::Placed);
+                osu::EmbedFingerprint(map, osu::AudioKey(song.AudioBytes), [this](int timeMs) { return !editMap || editable(timeMs); });
                 osu::BeatmapMetadata metadata;
                 metadata.Title = title;
                 metadata.Artist = artist;

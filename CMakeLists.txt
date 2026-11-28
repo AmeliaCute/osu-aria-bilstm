@@ -93,6 +93,7 @@ osubilstm_executable(train apps/train.cpp osubilstm_train)
 osubilstm_executable(evaluate apps/evaluate.cpp osubilstm_train)
 osubilstm_executable(generate apps/generate.cpp osubilstm_infer)
 osubilstm_executable(describe apps/describe.cpp osubilstm_pack)
+osubilstm_executable(fingerprint apps/fingerprint.cpp osubilstm_osu)
 osubilstm_executable(dataset_build apps/dataset_build.cpp osubilstm_fetch osubilstm_pack)
 
 file(GLOB boundary_headers CONFIGURE_DEPENDS

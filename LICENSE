@@ -1,0 +1,51 @@
+osu-bilstm Source-Available License
+
+Copyright (c) 2026 AmeliaCute <mail@amycute.xyz>. All rights reserved.
+
+1. Definitions
+
+"Software" means the original code, build scripts, documentation and other original files written by the copyright holder in this repository, any part of them, and any modified, translated, compiled or derived version of them. The Software is an engine only: no trained weights, checkpoints or datasets are provided.
+
+"Model" means any weights or checkpoint trained, fine-tuned or run with the Software, or trained on Generated Maps, including partial, merged, converted, quantized or distilled versions.
+
+"Generated Map" means any osu! beatmap or difficulty containing hit objects, timing points or other content that was created, completed, rewritten or rearranged by the Software or by a Model, even if that content was afterwards edited, copied or traced by hand.
+
+"Share" means to publish, upload, submit, send, give or otherwise make available to anyone other than yourself, whether publicly or privately, directly or through another person.
+
+"Commercial Purpose" means any use intended for or resulting in money or other compensation, including sales, paid services, commissions, subscriptions, advertising revenue and donations or rewards tied to the use.
+
+2. Permissions
+
+Provided you follow Section 3, you may, free of charge, use, copy, build, run, modify and Share the Software for any purpose other than a Commercial Purpose, including training your own Models and creating Generated Maps for your own private play.
+
+By doing any of these things you accept this license. If you do not accept it, you have no right to do them.
+
+The copyright holder claims no copyright in Generated Maps or in Models you train merely because the Software produced them. The obligations in Section 3 concerning them are contractual commitments that you make in exchange for the permissions in this Section, and they apply in addition to any rights arising under copyright law.
+
+3. Conditions
+
+a) Generated Maps stay with you: you may not Share any Generated Map. This includes the osu! beatmap submission system, beatmap mirrors, packs, collections, multiplayer, private servers and chat communities.
+b) Models stay with you: you may not Share any Model, because Models are trained on large amounts of community-made beatmaps.
+c) No generation for others: you may not run the Software or a Model on behalf of another person, or offer its output through any website, bot, API or other service, even free of charge.
+d) No commercial use: you may not use the Software, a Model or a Generated Map for any Commercial Purpose.
+e) No helping: you may not knowingly help or encourage another person to do anything this license forbids.
+f) Keep the fingerprint: the Software writes an invisible fingerprint into Generated Maps. Although you may modify the Software, you may not use that permission to remove, disable, weaken or alter the fingerprint, in the code or in a map. This is a condition of this license, whether or not doing so is technically possible.
+g) Same license: any copy or modified version of the Software that you Share, in source or binary form, must include this license and the copyright notice and be provided under this license only.
+
+Anything beyond these permissions requires the prior written permission of the copyright holder: mail@amycute.xyz.
+
+4. Termination
+
+Any breach of this license automatically and immediately terminates all permissions granted in Section 2. Your obligations under Section 3, together with Sections 4, 6 and 7, survive termination and continue to apply to every copy of the Software, Model and Generated Map already made.
+
+5. Third-party material
+
+This license applies only to material owned by the copyright holder. Third-party libraries, datasets, audio and beatmaps remain under their own licenses and rights. You are solely responsible for the rights to any data you download or train on.
+
+6. No warranty
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+7. Severability
+
+If part of this license cannot be enforced, the rest remains in force.
