@@ -42,6 +42,7 @@ namespace osubilstm::infer
         std::optional<double> OffsetMs;
         double Creativity = 0.5;
         int ReviewRounds = 2;
+        int PlacementRounds = 1;
         int Candidates = 4;
         int Batch = 32;
         uint32_t Seed = static_cast<uint32_t>(std::random_device{}());

@@ -38,7 +38,7 @@ edit an existing map (notes outside the rewritten ranges are kept and used as co
   without --regenerate or --continue-from, every --segment range is rewritten
 
 other: [--output <dir>] [--pack <pack dir>] [--title T] [--artist A] [--creator C] [--version V] [--bpm X] [--offset MS]
-       [--cs X] [--ar X] [--od X] [--hp X] [--slider-multiplier X] [--review-rounds N] [--candidates N] [--batch 8|16|32|64]
+       [--cs X] [--ar X] [--od X] [--hp X] [--slider-multiplier X] [--review-rounds N] [--placement-rounds 1-4] [--candidates N] [--batch 8|16|32|64]
        [--seed N] [--no-osz]
 )";
 
@@ -101,6 +101,7 @@ other: [--output <dir>] [--pack <pack dir>] [--title T] [--artist A] [--creator 
         else if(argument == "--hp") options.HpDrainRate = std::stod(value);
         else if(argument == "--slider-multiplier") options.SliderMultiplier = std::stod(value);
         else if(argument == "--review-rounds") options.ReviewRounds = std::max(0, std::stoi(value));
+        else if(argument == "--placement-rounds") options.PlacementRounds = std::max(1, std::stoi(value));
         else if(argument == "--candidates") options.Candidates = std::max(1, std::stoi(value));
         else if(argument == "--batch") options.Batch = std::stoi(value);
         else if(argument == "--seed") options.Seed = static_cast<uint32_t>(std::stoul(value));

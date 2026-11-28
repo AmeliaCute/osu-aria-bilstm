@@ -1,3 +1,4 @@
+#include <kernels/HostMath.hpp>
 #include <osu/BeatmapWriter.hpp>
 #include <osu/OszWriter.hpp>
 #include <osu/SliderPath.hpp>
@@ -742,18 +743,85 @@ namespace osubilstm::infer
 
             void placeAll()
             {
-                const FrameOutputs outputs = passOutputs(Content::Placeholders, {false, true, false, 0u});
                 const PlacementSettings settings = placementSettings();
+                const std::vector<int> levels = metricLevels();
+                const int rounds = std::clamp(options.PlacementRounds, 1, config::N_METRIC_LEVELS);
+                std::vector<char> committed(times.size(), 0);
+                notes.assign(times.size(), PlacedNote{});
+
+                for(int round = 0; round < rounds; ++round)
+                {
+                    const FrameOutputs outputs = round == 0 ? passOutputs(Content::Placeholders, {false, true, false, 0u}) : draftOutputs(committed);
+                    resampleOpen(outputs, committed, settings);
+                    const int level = (round + 1) * config::N_METRIC_LEVELS / rounds - 1;
+                    long fixed = 0;
+
+                    for(size_t i = 0; i < times.size(); ++i)
+                    {
+                        if(levels[i] <= level) committed[i] = 1;
+
+                        fixed += committed[i];
+                    }
+
+                    log(std::format("[placement] round {}/{}: {} of {} objects fixed (metric level <= {})", round + 1, rounds, fixed, notes.size(), level));
+                }
+            }
+
+            std::vector<int> metricLevels() const
+            {
+                std::vector<int> levels;
+                levels.reserve(times.size());
+
+                for(double time : times)
+                {
+                    if(sections.empty())
+                    {
+                        levels.push_back(config::N_METRIC_LEVELS - 1);
+                        continue;
+                    }
+
+                    const TempoSection& section = SectionAt(sections, time);
+                    levels.push_back(kernels::MetricLevelHost(section.BeatMs(), section.OffsetMs, section.Meter, time));
+                }
+
+                return levels;
+            }
+
+            void resampleOpen(const FrameOutputs& outputs, const std::vector<char>& committed, const PlacementSettings& settings)
+            {
                 PlacementContext context;
-                notes.clear();
 
                 for(size_t i = 0; i < times.size(); ++i)
                 {
-                    notes.push_back(PlaceNote(outputs.Row(frameOf(times[i])), context, slotFor(i), sections, settings, random));
-                    context = Advance(context, notes.back());
+                    if(!committed[i]) notes[i] = PlaceNote(outputs.Row(frameOf(times[i])), context, slotFor(i), sections, settings, random);
+
+                    context = Advance(context, notes[i]);
+                }
+            }
+
+            pack::EncodedDiff encodeDraft(size_t variantIndex, const std::vector<char>& committed) const
+            {
+                pack::EncodedDiff diff = encode(Content::Placed, variantIndex);
+                std::vector<uint32_t> hidden;
+
+                for(size_t i = 0; i < notes.size(); ++i)
+                {
+                    if(!committed[i]) hidden.push_back(static_cast<uint32_t>(pack::MsToFrame(notes[i].Object.TimeMs)));
                 }
 
-                log(std::format("[placement] first draft placed ({} objects)", notes.size()));
+                for(pack::NoteEvent& event : diff.Events) event.Flags |= std::ranges::binary_search(hidden, event.Frame) ? pack::FLAG_DRAFT_HIDDEN : 0;
+
+                return diff;
+            }
+
+            FrameOutputs draftOutputs(const std::vector<char>& committed)
+            {
+                const PassMode mode{false, true, false, 0u};
+                FrameOutputs outputs = predictor.RunSong(encodeDraft(0, committed), mode, 1.0f);
+
+                for(const VariantRun& run : runs) predictor.RunRange(encodeDraft(run.VariantIndex, committed), mode, 1.0f, run.FirstFrame, run.EndFrame, outputs);
+
+                return outputs;
             }
 
             void loadEdit()
